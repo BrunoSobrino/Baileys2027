@@ -22,6 +22,7 @@ import {
 	type SocketConfig
 } from '../Types'
 import { DisconnectReason, XWAPaths } from '../Types'
+import { fetchLatestWaWebVersion } from '../Utils/generics'
 import {
 	addTransactionCapability,
 	aesEncryptCTR,
@@ -429,6 +430,20 @@ export const makeSocket = (config: SocketConfig) => {
 		return result
 	}
 
+	/** pairing requests wait for a fully completed handshake (noise init done); armed once per socket: the first open resolves it, end() rejects it */
+	let handshakeGate: Promise<void>
+	let resolveHandshakeGate: () => void = () => {}
+	let rejectHandshakeGate: (err: Error) => void = () => {}
+	const armHandshakeGate = () => {
+		handshakeGate = new Promise<void>((resolve, reject) => {
+			resolveHandshakeGate = () => resolve()
+			rejectHandshakeGate = (err: Error) => reject(err)
+		})
+		// a gate can be rejected on close without any pairing request awaiting it
+		handshakeGate.catch(() => {})
+	}
+	armHandshakeGate()
+
 	/** connection handshake */
 	const validateConnection = async () => {
 		let helloMsg: proto.IHandshakeMessage = {
@@ -467,6 +482,7 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 		await noise.finishInit()
 		startKeepAliveRequest()
+		resolveHandshakeGate()
 	}
 
 	const getAvailablePreKeysOnServer = async () => {
@@ -631,6 +647,8 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		closed = true
+		// end() removes the close/open/message listeners before the physical close lands
+		rejectHandshakeGate(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
 		clearInterval(keepAliveReq)
@@ -762,6 +780,8 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const requestPairingCode = async (phoneNumber: string, customPairingCode?: string): Promise<string> => {
+		// the pairing IQ travels inside the noise session: the handshake must be complete first
+		await handshakeGate
 		const pairingCode = customPairingCode ?? bytesToCrockford(randomBytes(5))
 
 		if (customPairingCode && customPairingCode?.length !== 8) {
@@ -855,6 +875,23 @@ export const makeSocket = (config: SocketConfig) => {
 
 	ws.on('open', async () => {
 		try {
+			if (config.fetchLiveWaWebVersion) {
+				try {
+					// AbortSignal.any() only exists since Node 20.3, but engines declare >=20.0.0
+					const lookupSignal = typeof AbortSignal.any === 'function'
+						? AbortSignal.any([config.options.signal, AbortSignal.timeout(10_000)].filter((sig): sig is AbortSignal => !!sig))
+						: (config.options.signal ?? AbortSignal.timeout(10_000))
+					const live = await fetchLatestWaWebVersion({ ...config.options, signal: lookupSignal })
+					if (live.isLatest) {
+						config.version = live.version
+						logger.info({ version: live.version.join('.') }, 'using live WhatsApp Web version')
+					} else {
+						logger.warn({ err: live.error }, 'failed to fetch the live WhatsApp Web version; using the pinned version')
+					}
+				} catch (err) {
+					logger.warn({ err }, 'failed to fetch the live WhatsApp Web version; using the pinned version')
+				}
+			}
 			await validateConnection()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
