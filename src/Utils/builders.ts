@@ -669,8 +669,8 @@ export class Button {
 		return {
 			header: this.header,
 			body: { text: this.body },
-			footer: { text: this.footer },
-			nativeFlowMessage: { buttons: this.buttons }
+			footer: this.footer ? { text: this.footer } : undefined,
+			nativeFlowMessage: { buttons: this.buttons, messageVersion: 1 }
 		}
 	}
 
@@ -686,7 +686,7 @@ export class Button {
 					buttonsMessage: {
 						...header,
 						contentText: this.body,
-						footerText: this.footer,
+						...(this.footer ? { footerText: this.footer } : {}),
 						buttons: this.buttons,
 						headerType
 					}
@@ -702,7 +702,7 @@ export class Button {
 					templateMessage: {
 						hydratedTemplate: {
 							hydratedContentText: this.body,
-							hydratedFooterText: this.footer,
+							...(this.footer ? { hydratedFooterText: this.footer } : {}),
 							hydratedButtons: this.buttons
 						}
 					}
@@ -720,7 +720,7 @@ export class Button {
 					listMessage: {
 						title: this.title,
 						description: this.body,
-						footerText: this.footer,
+						...(this.footer ? { footerText: this.footer } : {}),
 						buttonText: params.title ?? 'Select',
 						listType: 1,
 						sections: params.sections ?? []
@@ -744,15 +744,16 @@ export class Button {
 			: undefined
 		const nativeFlow = proto.Message.InteractiveMessage?.NativeFlowMessage?.create({
 			buttons: resolveNativeFlowButtons(this.buttons),
-			messageParamsJson: Object.keys(this.params).length ? JSON.stringify(this.params) : ''
-		}) ?? { buttons: resolveNativeFlowButtons(this.buttons), messageParamsJson: '' }
+			messageParamsJson: Object.keys(this.params).length ? JSON.stringify(this.params) : '',
+			messageVersion: 1
+		}) ?? { buttons: resolveNativeFlowButtons(this.buttons), messageParamsJson: '', messageVersion: 1 }
 		return await generateWAMessageFromContent(
 			jid,
 			{
 				interactiveMessage: {
 					...(interactiveHeader ? { header: interactiveHeader } : {}),
 					body: { text: this.body },
-					footer: { text: this.footer },
+					footer: this.footer ? { text: this.footer } : undefined,
 					nativeFlowMessage: nativeFlow
 				}
 			},
@@ -804,7 +805,11 @@ export class Interactive extends BaseBuilder {
 		if (i.buttons?.length || i.nativeFlowMessage) {
 			const nfm = i.nativeFlowMessage ?? {}
 			const rawButtons = i.buttons ?? nfm.buttons ?? []
-			nativeFlow = { buttons: resolveNativeFlowButtons(rawButtons), messageParamsJson: nfm.messageParamsJson ?? '' }
+			nativeFlow = {
+				buttons: resolveNativeFlowButtons(rawButtons),
+				messageParamsJson: nfm.messageParamsJson ?? '',
+				messageVersion: nfm.messageVersion ?? 1
+			}
 		}
 
 		const headerMedia: Record<string, any> = {}
@@ -814,7 +819,7 @@ export class Interactive extends BaseBuilder {
 		const interactive: Record<string, any> = {
 			...i,
 			body: typeof i.body === 'object' ? i.body : { text: bodyText },
-			footer: typeof i.footer === 'object' ? i.footer : { text: footerText },
+			footer: typeof i.footer === 'object' ? i.footer : (footerText ? { text: footerText } : undefined),
 			header:
 				typeof i.header === 'object' && !media
 					? {
@@ -874,7 +879,8 @@ export class Carousel extends BaseBuilder {
 							...card,
 							nativeFlow: undefined,
 							nativeFlowMessage: {
-								buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow])
+								buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow]),
+								messageVersion: 1
 							}
 						}
 					: card
@@ -899,7 +905,8 @@ export class Carousel extends BaseBuilder {
 						...card,
 						nativeFlow: undefined,
 						nativeFlowMessage: {
-							buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow])
+							buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow]),
+							messageVersion: 1
 						}
 					}
 				: card
@@ -959,11 +966,12 @@ export class Carousel extends BaseBuilder {
 				const rawBtns =
 					c.nativeFlowMessage?.buttons ??
 					(c.nativeFlow ? (Array.isArray(c.nativeFlow) ? c.nativeFlow : [c.nativeFlow]) : [])
+				const cardFooterText = typeof c.footer === 'string' ? c.footer : (c.footer?.text ?? '')
 				return {
 					header: { title: header?.title ?? '', hasMediaAttachment: header?.hasMediaAttachment ?? false, ...header },
 					body: { text: c.body?.text ?? c.caption ?? c.text ?? '' },
-					footer: { text: typeof c.footer === 'string' ? c.footer : (c.footer?.text ?? '') },
-					nativeFlowMessage: { buttons: resolveNativeFlowButtons(rawBtns) }
+					footer: cardFooterText ? { text: cardFooterText } : undefined,
+					nativeFlowMessage: { buttons: resolveNativeFlowButtons(rawBtns), messageVersion: 1 }
 				}
 			})
 		)
@@ -973,7 +981,7 @@ export class Carousel extends BaseBuilder {
 				interactiveMessage: {
 					header: { hasMediaAttachment: false },
 					body: { text: this.caption },
-					footer: { text: this.footer },
+					footer: this.footer ? { text: this.footer } : undefined,
 					carouselMessage: {
 						cards: resolvedCards,
 						messageVersion: 1,
