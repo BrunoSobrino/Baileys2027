@@ -35,7 +35,7 @@ import {
 import { generateMessageIDV2 } from './generics.js'
 import { getBizBinaryNode } from './biz-node.js'
 import type { BinaryNode } from '../WABinary'
-import type { AnyMessageContent, AnyMediaMessageContent, StickerPackMessageOptions, WAMessage } from '../Types'
+import type { AnyMessageContent, AnyMediaMessageContent, MessageGenerationOptions, StickerPackMessageOptions, WAMessage } from '../Types'
 
 // TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
 // compile mientras se integra con el tipo WASocket del repo.
@@ -239,7 +239,7 @@ export async function handleGroupStatus(sock: SocketClient, jid: string, content
 			backgroundColor: content.backgroundColor || getRandomHex()
 		})
 	}
-	const msg = await generateWAMessage(jid, content as AnyMessageContent, genOptions)
+	const msg = await generateWAMessage(jid, content as AnyMessageContent, genOptions as MessageGenerationOptions)
 	return sock.relayMessage(jid, msg.message, {
 		messageId: msg.key.id,
 		additionalNodes: [{ tag: 'meta', attrs: { is_group_status: 'true' }, content: undefined }]
