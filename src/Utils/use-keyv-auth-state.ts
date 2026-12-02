@@ -101,7 +101,7 @@ const resolveAdapter = async (conn: string, col?: string, namespace?: string): P
 		}
 		throw e
 	}
-	const Adapter = mod.default ?? mod[Object.keys(mod)[0]]
+	const Adapter = mod.default ?? mod[Object.keys(mod)[0]!]
 	const optKey = COLLECTION_KEY[pkg]
 	const adapter = col && optKey ? new Adapter({ url: conn, uri: conn, [optKey]: col }) : new Adapter(conn)
 	adapter.setMaxListeners?.(0)
