@@ -1,6 +1,5 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
-import { randomBytes } from 'crypto'
 import { proto } from '../../WAProto/index.js'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
@@ -28,6 +27,7 @@ import {
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateWAMessage,
+	getNativeFlowBizNode,
 	getStatusCodeForMediaRetry,
 	getUrlFromDirectPath,
 	getWAUploadToServer,
@@ -59,6 +59,7 @@ import {
 	isJidBot,
 	isJidGroup,
 	isJidMetaAI,
+	isJidNewsletter,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -1221,93 +1222,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		return ''
 	}
 
-	// WhatsApp clients only render a native-flow interactive message when the
-	// stanza carries a <biz> addon node next to the encrypted payload; without
-	// it the server still accepts the message, but Web shows "cannot be loaded"
-	// and the phone hides it entirely. The addon shape is the one other
-	// WhatsApp libraries attach for quick_reply / single_select flows.
-	// Nodo `biz` completo (misma lógica que el fork @dnuzi/baileys): con
-	// quality_control y decision_id aleatorio, que es lo que además dispara
-	// la nota "Actualmente, esta empresa está usando un servicio seguro de
-	// Meta para administrar este chat".
-	const FLOWS_MAP: Record<string, boolean> = {
-		mpm: true,
-		cta_catalog: true,
-		send_location: true,
-		call_permission_request: true,
-		wa_payment_transaction_details: true,
-		automated_greeting_message_view_catalog: true
-	}
-
-	const getNativeFlowBizNode = (message: proto.IMessage): BinaryNode | undefined => {
-		const normalized = normalizeMessageContent(message)
-		const flowMsg = normalized?.interactiveMessage?.nativeFlowMessage
-		const firstButtonName = flowMsg?.buttons?.[0]?.name
-		const qualityContent: BinaryNode = {
-			tag: 'quality_control',
-			attrs: {
-				decision_id: randomBytes(20).toString('hex'),
-				source_type: 'third_party'
-			},
-			content: [{ tag: 'decision_source', attrs: { value: 'df' } }]
-		}
-		const bizAttributes: BinaryNodeAttributes = {
-			actual_actors: '2',
-			host_storage: '2',
-			privacy_mode_ts: `${(Date.now() / 1_000) | 0}`
-		}
-
-		if (firstButtonName === 'review_and_pay' || firstButtonName === 'payment_info') {
-			bizAttributes.native_flow_name = firstButtonName === 'review_and_pay' ? 'order_details' : firstButtonName
-			return { tag: 'biz', attrs: bizAttributes, content: [qualityContent] }
-		}
-
-		if (firstButtonName && FLOWS_MAP[firstButtonName]) {
-			return {
-				tag: 'biz',
-				attrs: bizAttributes,
-				content: [
-					{
-						tag: 'interactive',
-						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { v: '2', name: firstButtonName } }]
-					},
-					qualityContent
-				]
-			}
-		}
-
-		if (
-			flowMsg ||
-			normalized?.interactiveMessage?.carouselMessage ||
-			normalized?.buttonsMessage ||
-			normalized?.templateMessage
-		) {
-			return {
-				tag: 'biz',
-				attrs: bizAttributes,
-				content: [
-					{
-						tag: 'interactive',
-						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
-					},
-					qualityContent
-				]
-			}
-		}
-
-		if (normalized?.listMessage) {
-			return {
-				tag: 'biz',
-				attrs: bizAttributes,
-				content: [{ tag: 'list', attrs: { v: '2', type: 'product_list' } }, qualityContent]
-			}
-		}
-
-		return undefined
-	}
-
+	// Nodo `biz` para mensajes interactivos: ver getNativeFlowBizNode en ../Utils/biz-node
 	const issuePrivacyTokens = async (jids: string[], timestamp?: number) => {
 		const t = (timestamp ?? unixTimestampSeconds()).toString()
 		const result = await query({
@@ -1462,6 +1377,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const isEditMsg = 'edit' in content && !!content.edit
 				const isPinMsg = 'pin' in content && !!content.pin
 				const isPollMessage = 'poll' in content && !!content.poll
+				const isQuizMessage = 'poll' in content && !!content.poll?.pollType
+				const isNewsletter = isJidNewsletter(jid)
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
@@ -1477,10 +1394,14 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				} else if (isPinMsg) {
 					additionalAttributes.edit = '2'
 				} else if (isPollMessage) {
+					if (!isNewsletter && isQuizMessage) {
+						throw new Boom('Quiz are only allowed for newsletter', { statusCode: 400 })
+					}
 					additionalNodes.push({
 						tag: 'meta',
 						attrs: {
-							polltype: 'creation'
+							polltype: isQuizMessage ? 'quiz_creation' : 'creation',
+							contenttype: isPollMessage && isNewsletter ? 'text' : undefined
 						}
 					} as BinaryNode)
 				} else if (isEventMsg) {
