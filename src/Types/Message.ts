@@ -141,6 +141,40 @@ export type PollMessageOptions = {
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
+	/** 0 = encuesta normal, 1 = quiz (solo en newsletters, requiere correctAnswer) */
+	pollType?: number
+	/** respuesta correcta del quiz (nombre de la opción) */
+	correctAnswer?: string
+	/** fecha de cierre (ms desde epoch) */
+	endDate?: number
+	/** ocultar el nombre del votante */
+	hideVoter?: boolean
+	/** permitir añadir opciones a la encuesta */
+	canAddOption?: boolean
+}
+
+/** un sticker dentro de un paquete de stickers */
+export type StickerPackSticker = {
+	/** imagen del sticker (buffer, stream o URL) */
+	data: WAMediaUpload
+	/** emojis asociados al sticker */
+	emojis?: string[]
+	/** etiqueta de accesibilidad */
+	accessibilityLabel?: string
+}
+
+/** opciones para enviar un paquete de stickers (máx. 60 stickers, exige portada) */
+export type StickerPackMessageOptions = {
+	/** portada del paquete (imagen) */
+	cover: WAMediaUpload
+	/** stickers del paquete (1 a 60) */
+	stickers: StickerPackSticker[]
+	/** nombre del paquete */
+	name?: string
+	/** autor/editor del paquete */
+	publisher?: string
+	/** descripción del paquete */
+	description?: string
 }
 
 export type EventMessageOptions = {
@@ -279,6 +313,15 @@ export type AnyRegularMessageContent = (
 			Editable)
 	| ({
 			album: AlbumMessageOptions
+	  } & Contextable &
+			Mentionable)
+	| ({
+			/** paquete de stickers (máx. 60 stickers, exige portada) */
+			stickers: StickerPackSticker[]
+			cover: WAMediaUpload
+			name?: string
+			publisher?: string
+			description?: string
 	  } & Contextable &
 			Mentionable)
 	| {
