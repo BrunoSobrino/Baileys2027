@@ -638,7 +638,7 @@ export const prepareStickerPackMessage = async (
 
 	if (cacheableKey) {
 		logger?.debug({ cacheableKey }, 'set cache (background)')
-		options.mediaCache!.set(cacheableKey, WAProto.Message.StickerPackMessage.encode(obj).finish())
+		await options.mediaCache!.set(cacheableKey, WAProto.Message.StickerPackMessage.encode(obj).finish())
 	}
 
 	return WAProto.Message.StickerPackMessage.fromObject(obj)
