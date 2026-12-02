@@ -1,0 +1,61 @@
+name: Sync upstream (Baileys oficial)
+
+# Mantiene master al día con WhiskeySockets/Baileys de forma automática.
+# - Si el merge es limpio: merge directo a master y push.
+# - Si hay conflicto con cambios locales: crea un pull con los cambios del
+#   oficial para resolverlo a mano (no rompe master).
+# Corre diario y también se puede lanzar a mano (workflow_dispatch).
+
+on:
+  schedule:
+    - cron: '0 12 * * *' # diario, 12:00 UTC = 06:00 CST (America/Merida)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar git y upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/WhiskeySockets/Baileys.git 2>/dev/null || true
+          git fetch upstream master
+
+      - name: Merge directo
+        id: merge
+        run: |
+          git checkout master
+          if git merge --ff-only upstream/master; then
+            echo "result=ff" >> "$GITHUB_OUTPUT"
+          elif git merge upstream/master -m "chore: sync upstream Baileys (WhiskeySockets/Baileys@master)"; then
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=conflict" >> "$GITHUB_OUTPUT"
+            git merge --abort || true
+          fi
+
+      - name: Push master
+        if: steps.merge.outputs.result != 'conflict'
+        run: git push origin master
+
+      - name: Pull si hay conflicto
+        if: steps.merge.outputs.result == 'conflict'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="sync/upstream-$(date -u +%Y%m%d-%H%M%S)"
+          git checkout -b "$BRANCH" upstream/master
+          git push origin "$BRANCH"
+          gh pr create --base master --head "$BRANCH" \
+            --title "Sync upstream Baileys: hay conflictos por resolver" \
+            --body "El merge automático de WhiskeySockets/Baileys tuvo conflictos con cambios locales. Revisa este pull y resuelve los conflictos antes de fusionar a master."
