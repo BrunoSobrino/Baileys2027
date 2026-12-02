@@ -26,16 +26,22 @@
 
 import { randomBytes, randomUUID } from 'crypto'
 import { proto } from '../../WAProto/index.js'
+import type {
+	AnyMediaMessageContent,
+	AnyMessageContent,
+	MessageGenerationOptions,
+	StickerPackMessageOptions,
+	WAMessage
+} from '../Types'
+import type { BinaryNode } from '../WABinary'
+import { getBizBinaryNode } from './biz-node.js'
+import { generateMessageIDV2 } from './generics.js'
 import {
 	generateWAMessage,
 	generateWAMessageFromContent,
 	prepareStickerPackMessage,
 	prepareWAMessageMedia
 } from './messages.js'
-import { generateMessageIDV2 } from './generics.js'
-import { getBizBinaryNode } from './biz-node.js'
-import type { BinaryNode } from '../WABinary'
-import type { AnyMessageContent, AnyMediaMessageContent, MessageGenerationOptions, StickerPackMessageOptions, WAMessage } from '../Types'
 
 // TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
 // compile mientras se integra con el tipo WASocket del repo.
@@ -81,22 +87,47 @@ export const resolveNativeFlowButtons = (rawButtons: RawButton | RawButton[]): N
 	return buttons.filter(Boolean).map(b => {
 		if (b.name && b.buttonParamsJson !== undefined) return b as NativeFlowButton // already formatted
 		const text = b.text ?? b.display_text ?? ''
-		if (b.sections) return { name: 'single_select', buttonParamsJson: JSON.stringify({ title: text, sections: b.sections }) }
-		if (b.url && b.useWebview) return { name: 'cta_open_webview', buttonParamsJson: JSON.stringify({ display_text: text, url: b.url }) }
-		if (b.url) return { name: 'cta_url', buttonParamsJson: JSON.stringify({ display_text: text, url: b.url, merchant_url: b.merchantUrl ?? b.url }) }
-		if (b.call) return { name: 'cta_call', buttonParamsJson: JSON.stringify({ display_text: text, phone_number: b.call }) }
+		if (b.sections)
+			return { name: 'single_select', buttonParamsJson: JSON.stringify({ title: text, sections: b.sections }) }
+		if (b.url && b.useWebview)
+			return { name: 'cta_open_webview', buttonParamsJson: JSON.stringify({ display_text: text, url: b.url }) }
+		if (b.url)
+			return {
+				name: 'cta_url',
+				buttonParamsJson: JSON.stringify({ display_text: text, url: b.url, merchant_url: b.merchantUrl ?? b.url })
+			}
+		if (b.call)
+			return { name: 'cta_call', buttonParamsJson: JSON.stringify({ display_text: text, phone_number: b.call }) }
 		if (b.copy) return { name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: text, copy_code: b.copy }) }
-		if (b.flow_id ?? b.flowId) return { name: 'flow', buttonParamsJson: JSON.stringify({ display_text: text, flow_id: b.flow_id ?? b.flowId, flow_token: b.flow_token ?? b.flowToken ?? randomUUID() }) }
+		if (b.flow_id ?? b.flowId)
+			return {
+				name: 'flow',
+				buttonParamsJson: JSON.stringify({
+					display_text: text,
+					flow_id: b.flow_id ?? b.flowId,
+					flow_token: b.flow_token ?? b.flowToken ?? randomUUID()
+				})
+			}
 		if (b.remind) return { name: 'cta_reminder', buttonParamsJson: JSON.stringify({ display_text: text, ...b.remind }) }
-		if (b.cancelReminder) return { name: 'cta_cancel_reminder', buttonParamsJson: JSON.stringify({ display_text: text }) }
+		if (b.cancelReminder)
+			return { name: 'cta_cancel_reminder', buttonParamsJson: JSON.stringify({ display_text: text }) }
 		if (b.location) return { name: 'send_location', buttonParamsJson: JSON.stringify({ display_text: text }) }
 		if (b.address) return { name: 'address_message', buttonParamsJson: JSON.stringify({ display_text: text }) }
-		if (b.catalog) return { name: 'catalog_message', buttonParamsJson: JSON.stringify({ display_text: text, ...b.catalog }) }
-		if (b.reviewAndPay) return { name: 'review_and_pay', buttonParamsJson: JSON.stringify({ display_text: text, ...b.reviewAndPay }) }
-		if (b.reviewOrder) return { name: 'review_order', buttonParamsJson: JSON.stringify({ display_text: text, ...b.reviewOrder }) }
-		if (b.orderDetails) return { name: 'order_details', buttonParamsJson: JSON.stringify({ display_text: text, ...b.orderDetails }) }
-		if (b.paymentStatus) return { name: 'payment_status', buttonParamsJson: JSON.stringify({ display_text: text, ...b.paymentStatus }) }
-		if (b.transactionDetails) return { name: 'transaction_details', buttonParamsJson: JSON.stringify({ display_text: text, ...b.transactionDetails }) }
+		if (b.catalog)
+			return { name: 'catalog_message', buttonParamsJson: JSON.stringify({ display_text: text, ...b.catalog }) }
+		if (b.reviewAndPay)
+			return { name: 'review_and_pay', buttonParamsJson: JSON.stringify({ display_text: text, ...b.reviewAndPay }) }
+		if (b.reviewOrder)
+			return { name: 'review_order', buttonParamsJson: JSON.stringify({ display_text: text, ...b.reviewOrder }) }
+		if (b.orderDetails)
+			return { name: 'order_details', buttonParamsJson: JSON.stringify({ display_text: text, ...b.orderDetails }) }
+		if (b.paymentStatus)
+			return { name: 'payment_status', buttonParamsJson: JSON.stringify({ display_text: text, ...b.paymentStatus }) }
+		if (b.transactionDetails)
+			return {
+				name: 'transaction_details',
+				buttonParamsJson: JSON.stringify({ display_text: text, ...b.transactionDetails })
+			}
 		// default: quick_reply
 		return { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: text, id: b.id ?? text }) }
 	})
@@ -125,7 +156,7 @@ export const norm = (data: any, opts: Record<string, any> = {}): Record<string, 
 	if (typeof data !== 'object') return { ...opts }
 	const keys = Object.keys(data)
 	const base = keys.length && keys.every(k => !isNaN(Number(k))) ? { stickers: Object.values(data) } : { ...data }
-	return { ...base, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v != null)) }
+	return { ...base, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== null && v !== undefined)) }
 }
 
 export const q = (quoted?: WAMessage): { quoted?: WAMessage } => (quoted ? { quoted } : {})
@@ -161,13 +192,18 @@ export type BuilderConstructor = (new (client: SocketClient, opts?: Record<strin
 }
 
 // ─── buildDispatch & buildPlugins ─────────────────────────────────────────────
-export const buildDispatch = (builders: BuilderConstructor[], handlers: Record<string, any> = {}): Record<string, any> => ({
+export const buildDispatch = (
+	builders: BuilderConstructor[],
+	handlers: Record<string, any> = {}
+): Record<string, any> => ({
 	...Object.fromEntries(
 		builders.flatMap(B =>
 			(B.dispatchKeys ?? []).map(key => [
 				key,
 				(sock: SocketClient, jid: string, content: Record<string, any>, opts: Record<string, any>) => {
-					const { relay, upload, waUploadToServer, logger, ...safeOpts } = opts ?? {}
+					const safeOpts = { ...(opts ?? {}) }
+					// estas claves son internas del dispatch y no deben llegar al builder
+					for (const k of ['relay', 'upload', 'waUploadToServer', 'logger']) delete safeOpts[k]
 					const b = new B(sock)
 					const built: any = typeof (b as any).from === 'function' ? (b as any).from(content[key], safeOpts) : b
 					return built.send(jid, opts)
@@ -179,7 +215,8 @@ export const buildDispatch = (builders: BuilderConstructor[], handlers: Record<s
 })
 
 const toFactoryName = (key: string): string => key.replace(/(?:Message|Pack|Packet)$/i, '').toLowerCase()
-const toSendName = (key: string): string => (key.toLowerCase().startsWith('send') ? key : 'send' + key.charAt(0).toUpperCase() + key.slice(1))
+const toSendName = (key: string): string =>
+	key.toLowerCase().startsWith('send') ? key : 'send' + key.charAt(0).toUpperCase() + key.slice(1)
 
 export const buildPlugins = (builders: BuilderConstructor[], extra: Record<string, any> = {}): Record<string, any> => {
 	const seen = new Set<string>()
@@ -191,6 +228,7 @@ export const buildPlugins = (builders: BuilderConstructor[], extra: Record<strin
 				entries.push([name, factory])
 			}
 		}
+
 		for (const key of B.dispatchKeys ?? []) {
 			const factoryName = toFactoryName(key)
 			const sendName = toSendName(key)
@@ -198,17 +236,25 @@ export const buildPlugins = (builders: BuilderConstructor[], extra: Record<strin
 				seen.add(factoryName)
 				entries.push([factoryName, (sock: SocketClient) => (opts: Record<string, any>) => new B(sock, opts)])
 			}
+
 			if (!seen.has(sendName)) {
 				seen.add(sendName)
-				entries.push([sendName, (sock: SocketClient) => (jid: string, data: any, opts: Record<string, any> = {}) => (new B(sock).from(data, opts) as any).send(jid, opts)])
+				entries.push([
+					sendName,
+					(sock: SocketClient) =>
+						(jid: string, data: any, opts: Record<string, any> = {}) =>
+							(new B(sock).from(data, opts) as any).send(jid, opts)
+				])
 			}
 		}
+
 		const className = B.name?.toLowerCase()
 		if (className && !seen.has(className)) {
 			seen.add(className)
 			entries.push([className, (sock: SocketClient) => (opts: Record<string, any>) => new B(sock, opts)])
 		}
 	}
+
 	for (const [name, factory] of Object.entries(extra)) {
 		const idx = entries.findIndex(([n]) => n === name)
 		if (idx === -1) {
@@ -218,11 +264,16 @@ export const buildPlugins = (builders: BuilderConstructor[], extra: Record<strin
 			entries[idx] = [name, factory]
 		}
 	}
+
 	return Object.fromEntries(entries)
 }
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
-export async function handleGroupStatus(sock: SocketClient, jid: string, content: Record<string, any>, config?: any): Promise<WAMessage> {
+export async function handleGroupStatus(
+	sock: SocketClient,
+	jid: string,
+	content: Record<string, any>
+): Promise<WAMessage> {
 	const needsBackground = !content.image && !content.video
 	// textColor no lo consume el core de Baileys 7.0.0 (solo font y
 	// backgroundColor); se mantiene en las opciones por compatibilidad con el
@@ -232,7 +283,7 @@ export async function handleGroupStatus(sock: SocketClient, jid: string, content
 		logger: sock.logger,
 		userJid: sock.user?.id,
 		upload: sock.waUploadToServer,
-		getUrlInfo: (_text: string) => Promise.resolve(null),
+		getUrlInfo: () => Promise.resolve(null),
 		...(needsBackground && {
 			font: content.font ?? Math.floor(Math.random() * 9),
 			textColor: content.textColor || getRandomHex(),
@@ -246,14 +297,32 @@ export async function handleGroupStatus(sock: SocketClient, jid: string, content
 	})
 }
 
-export async function handleStatusMention(sock: SocketClient, jid: string, d: Record<string, any>, config?: any): Promise<WAMessage> {
+export async function handleStatusMention(sock: SocketClient, jid: string, d: Record<string, any>): Promise<WAMessage> {
 	const userJid = sock.user?.id
 	const mediaType = d.image ? 'image' : 'video'
-	const media = await prepareWAMessageMedia({ [mediaType]: d.image ?? d.video } as AnyMediaMessageContent, { upload: sock.waUploadToServer })
-	const statusMsg: any = await sock.relayMessage('status@broadcast', { ...media }, {
-		statusJidList: [d.mentions, userJid].filter(Boolean),
-		additionalNodes: [{ tag: 'meta', attrs: {}, content: [{ tag: 'mentioned_users', attrs: {}, content: [{ tag: 'to', attrs: { jid: d.mentions }, content: undefined }] }] }]
+	const media = await prepareWAMessageMedia({ [mediaType]: d.image ?? d.video } as AnyMediaMessageContent, {
+		upload: sock.waUploadToServer
 	})
+	const statusMsg: any = await sock.relayMessage(
+		'status@broadcast',
+		{ ...media },
+		{
+			statusJidList: [d.mentions, userJid].filter(Boolean),
+			additionalNodes: [
+				{
+					tag: 'meta',
+					attrs: {},
+					content: [
+						{
+							tag: 'mentioned_users',
+							attrs: {},
+							content: [{ tag: 'to', attrs: { jid: d.mentions }, content: undefined }]
+						}
+					]
+				}
+			]
+		}
+	)
 	// El proto oficial tiene statusMentionMessage como FutureProofMessage
 	// (campo 87 de IMessage) y el ProtocolMessage lleva `key`, no `messageId`.
 	const mentionMsg = await generateWAMessageFromContent(
@@ -297,16 +366,34 @@ export async function handlePollResult(sock: SocketClient, jid: string, p: Recor
 	return msg
 }
 
-export async function handleNativeFlow(sock: SocketClient, jid: string, content: Record<string, any>, opts: Record<string, any> = {}): Promise<any> {
+export async function handleNativeFlow(
+	sock: SocketClient,
+	jid: string,
+	content: Record<string, any>,
+	opts: Record<string, any> = {}
+): Promise<any> {
 	const rawButtons = content.nativeFlow ?? content.interactiveButtons
 	const resolved = resolveNativeFlowButtons(rawButtons)
 	const offerParams = content.offerText
-		? { limited_time_offer: { text: content.offerText, url: content.offerUrl || '', copy_code: content.offerCode || '', expiration_time: content.offerExpiration ? Math.floor(content.offerExpiration / 1000) : 0 } }
+		? {
+				limited_time_offer: {
+					text: content.offerText,
+					url: content.offerUrl || '',
+					copy_code: content.offerCode || '',
+					expiration_time: content.offerExpiration ? Math.floor(content.offerExpiration / 1000) : 0
+				}
+			}
 		: {}
 	const messageParams: Record<string, any> = { ...offerParams }
 	if (content.optionText) {
-		messageParams.bottom_sheet = { in_thread_buttons_limit: 1, divider_indices: Array.from({ length: resolved.length }, (_, i) => i), list_title: content.optionTitle || content.optionText, button_title: content.optionText }
+		messageParams.bottom_sheet = {
+			in_thread_buttons_limit: 1,
+			divider_indices: Array.from({ length: resolved.length }, (_, i) => i),
+			list_title: content.optionTitle || content.optionText,
+			button_title: content.optionText
+		}
 	}
+
 	if (content.interactiveAsTemplate) {
 		return sock.sendMessage(
 			jid,
@@ -326,6 +413,7 @@ export async function handleNativeFlow(sock: SocketClient, jid: string, content:
 			opts
 		)
 	}
+
 	return sock.sendMessage(
 		jid,
 		{
@@ -339,24 +427,57 @@ export async function handleNativeFlow(sock: SocketClient, jid: string, content:
 
 // ─── Primitive & handler shortcuts ────────────────────────────────────────────
 export const PRIMITIVE_SHORTCUTS: Record<string, (sock: SocketClient) => (...args: any[]) => any> = {
-	sendText: sock => (jid, text, opts = {}) => sock.sendMessage(jid, { text }, opts),
-	sendImage: sock => (jid, image, caption = '', opts = {}) => sock.sendMessage(jid, { image, caption }, opts),
-	sendVideo: sock => (jid, video, caption = '', opts = {}) => sock.sendMessage(jid, { video, caption }, opts),
-	sendDocument: sock => (jid, document, caption = '', opts = {}) => sock.sendMessage(jid, { document, caption }, opts),
-	sendAudio: sock => (jid, audio, opts = {}) => sock.sendMessage(jid, { audio, ptt: opts.ptt ?? false, ...opts }, opts),
-	sendSticker: sock => (jid, sticker, opts = {}) => sock.sendMessage(jid, { sticker }, opts),
-	sendLocation: sock => (jid, location, opts = {}) => sock.sendMessage(jid, { location }, opts),
-	sendContact: sock => (jid, contact, opts = {}) => sock.sendMessage(jid, { contacts: { displayName: contact.name ?? '', contacts: [contact] } }, opts),
-	sendReaction: sock => (jid, key, emoji, opts = {}) => sock.sendMessage(jid, { react: { text: emoji, key } }, opts),
-	sendForward: sock => (jid, message, opts = {}) => sock.sendMessage(jid, { forward: message, force: opts.force }, opts)
+	sendText:
+		sock =>
+		(jid, text, opts = {}) =>
+			sock.sendMessage(jid, { text }, opts),
+	sendImage:
+		sock =>
+		(jid, image, caption = '', opts = {}) =>
+			sock.sendMessage(jid, { image, caption }, opts),
+	sendVideo:
+		sock =>
+		(jid, video, caption = '', opts = {}) =>
+			sock.sendMessage(jid, { video, caption }, opts),
+	sendDocument:
+		sock =>
+		(jid, document, caption = '', opts = {}) =>
+			sock.sendMessage(jid, { document, caption }, opts),
+	sendAudio:
+		sock =>
+		(jid, audio, opts = {}) =>
+			sock.sendMessage(jid, { audio, ptt: opts.ptt ?? false, ...opts }, opts),
+	sendSticker:
+		sock =>
+		(jid, sticker, opts = {}) =>
+			sock.sendMessage(jid, { sticker }, opts),
+	sendLocation:
+		sock =>
+		(jid, location, opts = {}) =>
+			sock.sendMessage(jid, { location }, opts),
+	sendContact:
+		sock =>
+		(jid, contact, opts = {}) =>
+			sock.sendMessage(jid, { contacts: { displayName: contact.name ?? '', contacts: [contact] } }, opts),
+	sendReaction:
+		sock =>
+		(jid, key, emoji, opts = {}) =>
+			sock.sendMessage(jid, { react: { text: emoji, key } }, opts),
+	sendForward:
+		sock =>
+		(jid, message, opts = {}) =>
+			sock.sendMessage(jid, { forward: message, force: opts.force }, opts)
 }
 
 export const HANDLER_SHORTCUTS: Record<string, (sock: SocketClient, config?: any) => (...args: any[]) => any> = {
-	sendStatusMentionMessage: (sock, config) => (jid, data) => handleStatusMention(sock, jid, norm(data), config),
-	sendStatusMentions: (sock, config) => (jid, data) => handleStatusMention(sock, jid, norm(data), config),
+	sendStatusMentionMessage: sock => (jid, data) => handleStatusMention(sock, jid, norm(data)),
+	sendStatusMentions: sock => (jid, data) => handleStatusMention(sock, jid, norm(data)),
 	sendPollResultMessage: sock => (jid, data) => handlePollResult(sock, jid, norm(data)),
-	sendGroupStatusMessage: (sock, config) => (jid, content, opts = {}) => handleGroupStatus(sock, jid, norm(content), config),
-	sendNativeFlow: sock => (jid, content, opts = {}) => handleNativeFlow(sock, jid, norm(content), opts)
+	sendGroupStatusMessage: sock => (jid, content) => handleGroupStatus(sock, jid, norm(content)),
+	sendNativeFlow:
+		sock =>
+		(jid, content, opts = {}) =>
+			handleNativeFlow(sock, jid, norm(content), opts)
 }
 
 // ─── Button ───────────────────────────────────────────────────────────────────
@@ -394,14 +515,27 @@ export class Button {
 		return this
 	}
 	private resolveLocation(lat: any, lon: any, name: any, opts: Record<string, any> = {}): Record<string, any> {
-		const o = typeof lat === 'object' && lat !== null ? lat : typeof lat === 'string' && lon === undefined ? { title: lat, ...opts } : { lat, lon, name, ...opts }
-		return { locationMessage: { degreesLatitude: o.lat ?? o.latitude ?? 0, degreesLongitude: o.lon ?? o.longitude ?? 0, ...(o.name ?? o.title ? { name: o.name ?? o.title } : {}), ...(o.address != null ? { address: o.address } : {}) } }
+		const o =
+			typeof lat === 'object' && lat !== null
+				? lat
+				: typeof lat === 'string' && lon === undefined
+					? { title: lat, ...opts }
+					: { lat, lon, name, ...opts }
+		return {
+			locationMessage: {
+				degreesLatitude: o.lat ?? o.latitude ?? 0,
+				degreesLongitude: o.lon ?? o.longitude ?? 0,
+				...((o.name ?? o.title) ? { name: o.name ?? o.title } : {}),
+				...(o.address !== null && o.address !== undefined ? { address: o.address } : {})
+			}
+		}
 	}
 	setLocation(lat: any, lon?: any, name?: string, opts: Record<string, any> = {}): this {
 		if (typeof lon === 'object' && lon !== null) {
 			opts = lon
 			lon = undefined
 		}
+
 		this.header = this.resolveLocation(lat, lon, name, opts)
 		return this
 	}
@@ -410,7 +544,11 @@ export class Button {
 			opts = lon
 			lon = undefined
 		}
-		this.header = { _headerType: proto.Message.ButtonsMessage?.HeaderType?.LOCATION, ...this.resolveLocation(lat, lon, name, opts) }
+
+		this.header = {
+			_headerType: proto.Message.ButtonsMessage?.HeaderType?.LOCATION,
+			...this.resolveLocation(lat, lon, name, opts)
+		}
 		return this
 	}
 	setImage(url: string, opts: Record<string, any> = {}): this {
@@ -422,7 +560,10 @@ export class Button {
 		return this
 	}
 	setDocument(url: string, fileName = 'file', opts: Record<string, any> = {}): this {
-		this.header = { _headerType: proto.Message.ButtonsMessage?.HeaderType?.DOCUMENT, documentMessage: { url, fileName, ...opts } }
+		this.header = {
+			_headerType: proto.Message.ButtonsMessage?.HeaderType?.DOCUMENT,
+			documentMessage: { url, fileName, ...opts }
+		}
 		return this
 	}
 	setText(text: string): this {
@@ -465,7 +606,12 @@ export class Button {
 		return this.addNative('catalog', { display_text: text, ...opts })
 	}
 	flow(text: string, flowId: string, opts: Record<string, any> = {}): this {
-		return this.addNative('flow', { display_text: text, flow_id: flowId, flow_token: opts.token ?? randomUUID(), ...opts })
+		return this.addNative('flow', {
+			display_text: text,
+			flow_id: flowId,
+			flow_token: opts.token ?? randomUUID(),
+			...opts
+		})
 	}
 	remind(text: string, opts: Record<string, any> = {}): this {
 		return this.addNative('cta_reminder', { display_text: text, ...opts })
@@ -520,7 +666,12 @@ export class Button {
 	}
 
 	toCard(): Record<string, any> {
-		return { header: this.header, body: { text: this.body }, footer: { text: this.footer }, nativeFlowMessage: { buttons: this.buttons } }
+		return {
+			header: this.header,
+			body: { text: this.body },
+			footer: { text: this.footer },
+			nativeFlowMessage: { buttons: this.buttons }
+		}
 	}
 
 	async build(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
@@ -529,30 +680,72 @@ export class Button {
 		if (this.mode === 'legacy') {
 			const { _headerType, ...header } = this.header
 			const headerType = _headerType ?? (Object.keys(header).length ? 1 : 0)
-			return await generateWAMessageFromContent(jid, { buttonsMessage: { ...header, contentText: this.body, footerText: this.footer, buttons: this.buttons, headerType } }, { userJid, messageId })
+			return await generateWAMessageFromContent(
+				jid,
+				{
+					buttonsMessage: {
+						...header,
+						contentText: this.body,
+						footerText: this.footer,
+						buttons: this.buttons,
+						headerType
+					}
+				},
+				{ userJid, messageId }
+			)
 		}
+
 		if (this.mode === 'template') {
-			return await generateWAMessageFromContent(jid, { templateMessage: { hydratedTemplate: { hydratedContentText: this.body, hydratedFooterText: this.footer, hydratedButtons: this.buttons } } }, { userJid, messageId })
+			return await generateWAMessageFromContent(
+				jid,
+				{
+					templateMessage: {
+						hydratedTemplate: {
+							hydratedContentText: this.body,
+							hydratedFooterText: this.footer,
+							hydratedButtons: this.buttons
+						}
+					}
+				},
+				{ userJid, messageId }
+			)
 		}
+
 		const isSingleSelect = this.buttons.length === 1 && this.buttons[0].name === 'single_select'
 		if (isSingleSelect) {
 			const params = JSON.parse(this.buttons[0].buttonParamsJson)
-			return await generateWAMessageFromContent(jid, { listMessage: { title: this.title, description: this.body, footerText: this.footer, buttonText: params.title ?? 'Select', listType: 1, sections: params.sections ?? [] } }, { userJid, messageId })
+			return await generateWAMessageFromContent(
+				jid,
+				{
+					listMessage: {
+						title: this.title,
+						description: this.body,
+						footerText: this.footer,
+						buttonText: params.title ?? 'Select',
+						listType: 1,
+						sections: params.sections ?? []
+					}
+				},
+				{ userJid, messageId }
+			)
 		}
+
 		const hasMedia = !!(this.header.imageMessage || this.header.videoMessage || this.header.documentMessage)
-		const { _headerType, ...headerFields } = this.header
+		const headerFields = { ...this.header }
+		delete headerFields._headerType
 		const hasHeader = Object.keys(headerFields).length || this.title || this.subtitle
 		const interactiveHeader: Record<string, any> | undefined = hasHeader
 			? {
-				...(this.title ? { title: this.title } : {}),
-				...(this.subtitle ? { subtitle: this.subtitle } : {}),
-				hasMediaAttachment: hasMedia,
-				...headerFields
-			}
+					...(this.title ? { title: this.title } : {}),
+					...(this.subtitle ? { subtitle: this.subtitle } : {}),
+					hasMediaAttachment: hasMedia,
+					...headerFields
+				}
 			: undefined
-		const nativeFlow =
-			proto.Message.InteractiveMessage?.NativeFlowMessage?.create({ buttons: resolveNativeFlowButtons(this.buttons), messageParamsJson: Object.keys(this.params).length ? JSON.stringify(this.params) : '' }) ??
-			{ buttons: resolveNativeFlowButtons(this.buttons), messageParamsJson: '' }
+		const nativeFlow = proto.Message.InteractiveMessage?.NativeFlowMessage?.create({
+			buttons: resolveNativeFlowButtons(this.buttons),
+			messageParamsJson: Object.keys(this.params).length ? JSON.stringify(this.params) : ''
+		}) ?? { buttons: resolveNativeFlowButtons(this.buttons), messageParamsJson: '' }
 		return await generateWAMessageFromContent(
 			jid,
 			{
@@ -569,7 +762,7 @@ export class Button {
 
 	async send(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
 		const msg = await this.build(jid, opts)
-		const bizNode = getBizBinaryNode(msg.message!)
+		const bizNode = getBizBinaryNode(msg.message)
 		const additionalNodes = [...(opts.additionalNodes || []), ...(bizNode ? [bizNode] : [])]
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
@@ -585,8 +778,10 @@ export class Button {
 export class Interactive extends BaseBuilder {
 	static dispatchKeys = ['interactiveMessage']
 	static shortcuts = {
-		sendInteractiveMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new Interactive(sock).from(data).send(jid, q(quoted)),
-		sendProductMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new Interactive(sock).from(data, { __product: true }).send(jid, q(quoted))
+		sendInteractiveMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) =>
+			new Interactive(sock).from(data).send(jid, q(quoted)),
+		sendProductMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) =>
+			new Interactive(sock).from(data, { __product: true }).send(jid, q(quoted))
 	}
 
 	async send(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
@@ -597,16 +792,21 @@ export class Interactive extends BaseBuilder {
 		if (i.thumbnail) media = await prepareWAMessageMedia({ image: { url: i.thumbnail } }, { upload })
 		else if (i.image) media = await prepareWAMessageMedia({ image: i.image }, { upload })
 		else if (i.video) media = await prepareWAMessageMedia({ video: i.video }, { upload })
-		else if (i.document) media = await prepareWAMessageMedia({ document: i.document, mimetype: i.mimetype ?? 'application/octet-stream' }, { upload })
+		else if (i.document)
+			media = await prepareWAMessageMedia(
+				{ document: i.document, mimetype: i.mimetype ?? 'application/octet-stream' },
+				{ upload }
+			)
 		const bodyText = i.body?.text ?? i.title ?? ''
-		const footerText = typeof i.footer === 'string' ? i.footer : i.footer?.text ?? ''
-		const headerTitle = typeof i.header === 'string' ? i.header : i.header?.title ?? ''
+		const footerText = typeof i.footer === 'string' ? i.footer : (i.footer?.text ?? '')
+		const headerTitle = typeof i.header === 'string' ? i.header : (i.header?.title ?? '')
 		let nativeFlow: Record<string, any> | null = null
 		if (i.buttons?.length || i.nativeFlowMessage) {
 			const nfm = i.nativeFlowMessage ?? {}
 			const rawButtons = i.buttons ?? nfm.buttons ?? []
 			nativeFlow = { buttons: resolveNativeFlowButtons(rawButtons), messageParamsJson: nfm.messageParamsJson ?? '' }
 		}
+
 		const headerMedia: Record<string, any> = {}
 		if (media?.imageMessage) headerMedia.imageMessage = media.imageMessage
 		if (media?.videoMessage) headerMedia.videoMessage = media.videoMessage
@@ -617,7 +817,16 @@ export class Interactive extends BaseBuilder {
 			footer: typeof i.footer === 'object' ? i.footer : { text: footerText },
 			header:
 				typeof i.header === 'object' && !media
-					? { title: headerTitle, hasMediaAttachment: !!(i.header.imageMessage || i.header.videoMessage || i.header.documentMessage || i.header.hasMediaAttachment), ...i.header }
+					? {
+							title: headerTitle,
+							hasMediaAttachment: !!(
+								i.header.imageMessage ||
+								i.header.videoMessage ||
+								i.header.documentMessage ||
+								i.header.hasMediaAttachment
+							),
+							...i.header
+						}
 					: { title: headerTitle, hasMediaAttachment: !!media, ...headerMedia },
 			...(nativeFlow ? { nativeFlowMessage: nativeFlow } : {})
 		}
@@ -627,8 +836,12 @@ export class Interactive extends BaseBuilder {
 		delete interactive.document
 		delete interactive.thumbnail
 		if (i.contextInfo) interactive.contextInfo = i.contextInfo
-		const msg = await generateWAMessageFromContent(jid, { interactiveMessage: interactive }, { userJid, quoted: opts.quoted, ephemeralExpiration: opts.ephemeralExpiration })
-		const bizNode = getBizBinaryNode(msg.message!)
+		const msg = await generateWAMessageFromContent(
+			jid,
+			{ interactiveMessage: interactive },
+			{ userJid, quoted: opts.quoted, ephemeralExpiration: opts.ephemeralExpiration }
+		)
+		const bizNode = getBizBinaryNode(msg.message)
 		const additionalNodes = [...(opts.additionalNodes || []), ...(bizNode ? [bizNode] : [])]
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
@@ -657,7 +870,13 @@ export class Carousel extends BaseBuilder {
 			if (d.footer) c.setFooter(d.footer)
 			;(d.cards ?? []).forEach((card: Record<string, any>) => {
 				const resolved = card.nativeFlow
-					? { ...card, nativeFlow: undefined, nativeFlowMessage: { buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow]) } }
+					? {
+							...card,
+							nativeFlow: undefined,
+							nativeFlowMessage: {
+								buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow])
+							}
+						}
 					: card
 				c.card(resolved)
 			})
@@ -676,7 +895,13 @@ export class Carousel extends BaseBuilder {
 		if (d.cardType) this.setCardType(d.cardType)
 		;(d.cards ?? []).forEach((card: Record<string, any>) => {
 			const resolved = card.nativeFlow
-				? { ...card, nativeFlow: undefined, nativeFlowMessage: { buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow]) } }
+				? {
+						...card,
+						nativeFlow: undefined,
+						nativeFlowMessage: {
+							buttons: resolveNativeFlowButtons(Array.isArray(card.nativeFlow) ? card.nativeFlow : [card.nativeFlow])
+						}
+					}
 				: card
 			this.card(resolved)
 		})
@@ -698,11 +923,19 @@ export class Carousel extends BaseBuilder {
 	card(b: Button | Record<string, any>): this {
 		if (b instanceof Button) {
 			this.cards.push(b.toCard())
-		} else if ((b.text || b.url || b.id) && !b.image && !b.video && !b.header && !b.nativeFlow && !b.nativeFlowMessage) {
+		} else if (
+			(b.text || b.url || b.id) &&
+			!b.image &&
+			!b.video &&
+			!b.header &&
+			!b.nativeFlow &&
+			!b.nativeFlowMessage
+		) {
 			this.cards.push(new Button(this.client).reply(b.text ?? '', b.id ?? '').toCard())
 		} else {
 			this.cards.push(b)
 		}
+
 		return this
 	}
 
@@ -722,11 +955,14 @@ export class Carousel extends BaseBuilder {
 						header = { title: c.title ?? header?.title ?? '', hasMediaAttachment: true, ...header, ...media }
 					}
 				}
-				const rawBtns = c.nativeFlowMessage?.buttons ?? (c.nativeFlow ? (Array.isArray(c.nativeFlow) ? c.nativeFlow : [c.nativeFlow]) : [])
+
+				const rawBtns =
+					c.nativeFlowMessage?.buttons ??
+					(c.nativeFlow ? (Array.isArray(c.nativeFlow) ? c.nativeFlow : [c.nativeFlow]) : [])
 				return {
 					header: { title: header?.title ?? '', hasMediaAttachment: header?.hasMediaAttachment ?? false, ...header },
 					body: { text: c.body?.text ?? c.caption ?? c.text ?? '' },
-					footer: { text: typeof c.footer === 'string' ? c.footer : c.footer?.text ?? '' },
+					footer: { text: typeof c.footer === 'string' ? c.footer : (c.footer?.text ?? '') },
 					nativeFlowMessage: { buttons: resolveNativeFlowButtons(rawBtns) }
 				}
 			})
@@ -747,7 +983,7 @@ export class Carousel extends BaseBuilder {
 			},
 			{ userJid: this.client.user?.id, quoted: opts.quoted, ephemeralExpiration: opts.ephemeralExpiration }
 		)
-		const bizNode = getBizBinaryNode(msg.message!)
+		const bizNode = getBizBinaryNode(msg.message)
 		const additionalNodes = [...(opts.additionalNodes || []), ...(bizNode ? [bizNode] : [])]
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
@@ -766,7 +1002,10 @@ export class Album extends BaseBuilder {
 
 	static dispatchKeys = ['albumMessage']
 	static shortcuts = {
-		sendAlbumMessage: (sock: SocketClient) => (jid: string, items: any, quoted?: WAMessage, opts: Record<string, any> = {}) => sock.sendMessage(jid, { albumMessage: items }, { ...q(quoted), ...opts })
+		sendAlbumMessage:
+			(sock: SocketClient) =>
+			(jid: string, items: any, quoted?: WAMessage, opts: Record<string, any> = {}) =>
+				sock.sendMessage(jid, { albumMessage: items }, { ...q(quoted), ...opts })
 	}
 
 	image(urlOrBuffer: string | Buffer, caption = ''): this {
@@ -787,7 +1026,11 @@ export class Album extends BaseBuilder {
 	}
 
 	async send(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
-		const items: any[] = this.data.albumMessage ? (Array.isArray(this.data.albumMessage) ? this.data.albumMessage : [this.data.albumMessage]) : this.items
+		const items: any[] = this.data.albumMessage
+			? Array.isArray(this.data.albumMessage)
+				? this.data.albumMessage
+				: [this.data.albumMessage]
+			: this.items
 		if (items.length < 2) throw new Error('Album requires at least 2 items')
 		const userJid = this.client.user?.id
 		const album = await generateWAMessageFromContent(
@@ -811,17 +1054,26 @@ export class Album extends BaseBuilder {
 			await this.client.relayMessage(jid, img.message, { messageId: img.key.id })
 			await delay(opts.albumDelay ?? this.delayMs)
 		}
+
 		return album
 	}
 }
 
 // ─── Poll ─────────────────────────────────────────────────────────────────────
 export class Poll extends BaseBuilder {
-	private pollData: Record<string, any> = { name: '', values: [], selectableOptionsCount: 1, toAnnouncementGroup: false, hideVoter: false }
+	private pollData: Record<string, any> = {
+		name: '',
+		values: [],
+		selectableOptionsCount: 1,
+		toAnnouncementGroup: false,
+		hideVoter: false
+	}
 
 	static shortcuts = {
-		sendPoll: (sock: SocketClient) => (jid: string, name: string, values: string[], multiSelect = false, opts: Record<string, any> = {}) =>
-			sock.sendMessage(jid, { poll: { name, values, selectableOptionsCount: multiSelect ? 0 : 1 } }, opts)
+		sendPoll:
+			(sock: SocketClient) =>
+			(jid: string, name: string, values: string[], multiSelect = false, opts: Record<string, any> = {}) =>
+				sock.sendMessage(jid, { poll: { name, values, selectableOptionsCount: multiSelect ? 0 : 1 } }, opts)
 	}
 
 	name(n: string): this {
@@ -861,14 +1113,17 @@ export class Poll extends BaseBuilder {
 export class Payment extends BaseBuilder {
 	static dispatchKeys = ['requestPaymentMessage']
 	static shortcuts = {
-		sendPaymentMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new Payment(sock).from(data).send(jid, q(quoted))
+		sendPaymentMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) =>
+			new Payment(sock).from(data).send(jid, q(quoted))
 	}
 
 	async send(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
 		const d = this.data
 		const currency = d.currency ?? 'USD'
 		const amount = d.amount ?? 0
-		const ctx: Record<string, any> = opts.quoted ? { stanzaId: opts.quoted.key?.id, participant: opts.quoted.key?.participant, quotedMessage: opts.quoted.message } : {}
+		const ctx: Record<string, any> = opts.quoted
+			? { stanzaId: opts.quoted.key?.id, participant: opts.quoted.key?.participant, quotedMessage: opts.quoted.message }
+			: {}
 		const notes = d.note ? { extendedTextMessage: { text: d.note, contextInfo: ctx } } : {}
 		const msg = await generateWAMessageFromContent(
 			jid,
@@ -884,8 +1139,11 @@ export class Payment extends BaseBuilder {
 			},
 			{ userJid: this.client.user?.id }
 		)
-		const bizNode = getBizBinaryNode(msg.message!)
-		await this.client.relayMessage(jid, msg.message, { messageId: msg.key.id, additionalNodes: bizNode ? [bizNode] : [] })
+		const bizNode = getBizBinaryNode(msg.message)
+		await this.client.relayMessage(jid, msg.message, {
+			messageId: msg.key.id,
+			additionalNodes: bizNode ? [bizNode] : []
+		})
 		return msg
 	}
 }
@@ -894,7 +1152,8 @@ export class Payment extends BaseBuilder {
 export class Order extends BaseBuilder {
 	static dispatchKeys = ['orderMessage']
 	static shortcuts = {
-		sendOrderMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new Order(sock).from(data).send(jid, q(quoted))
+		sendOrderMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) =>
+			new Order(sock).from(data).send(jid, q(quoted))
 	}
 
 	async send(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
@@ -905,6 +1164,7 @@ export class Order extends BaseBuilder {
 			const user = id.split(':')[0] ?? ''
 			return user.includes('@') ? user : `${user}@s.whatsapp.net`
 		}
+
 		const seller = cleanJid(o.sellerJid) ?? cleanJid(userJid) ?? cleanJid(jid) ?? '0@s.whatsapp.net'
 		const msg = await generateWAMessageFromContent(
 			jid,
@@ -929,8 +1189,11 @@ export class Order extends BaseBuilder {
 			},
 			{ userJid, quoted: opts.quoted }
 		)
-		const bizNode = getBizBinaryNode(msg.message!)
-		await this.client.relayMessage(jid, msg.message, { messageId: msg.key.id, additionalNodes: bizNode ? [bizNode] : [] })
+		const bizNode = getBizBinaryNode(msg.message)
+		await this.client.relayMessage(jid, msg.message, {
+			messageId: msg.key.id,
+			additionalNodes: bizNode ? [bizNode] : []
+		})
 		return msg
 	}
 }
@@ -939,7 +1202,8 @@ export class Order extends BaseBuilder {
 export class EventBuilder extends BaseBuilder {
 	static dispatchKeys = ['eventMessage']
 	static shortcuts = {
-		sendEventMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new EventBuilder(sock).from(data).send(jid, q(quoted))
+		sendEventMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) =>
+			new EventBuilder(sock).from(data).send(jid, q(quoted))
 	}
 
 	setName(n: string): this {
@@ -1001,8 +1265,11 @@ export class EventBuilder extends BaseBuilder {
 			},
 			{ userJid: this.client.user?.id, quoted: opts.quoted }
 		)
-		const bizNode = getBizBinaryNode(msg.message!)
-		await this.client.relayMessage(jid, msg.message, { messageId: msg.key.id, additionalNodes: [{ tag: 'meta', attrs: { event_type: 'creation' } }, ...(bizNode ? [bizNode] : [])] })
+		const bizNode = getBizBinaryNode(msg.message)
+		await this.client.relayMessage(jid, msg.message, {
+			messageId: msg.key.id,
+			additionalNodes: [{ tag: 'meta', attrs: { event_type: 'creation' } }, ...(bizNode ? [bizNode] : [])]
+		})
 		return msg
 	}
 }
@@ -1011,7 +1278,12 @@ export class EventBuilder extends BaseBuilder {
 export class StickerPack extends BaseBuilder {
 	static dispatchKeys = ['stickerPack', 'stickerPackMessage']
 	static shortcuts = {
-		stickerPackMessage: (sock: SocketClient) => (jid: string, data: any, opts: Record<string, any> = {}) => new StickerPack(sock).from(data, { name: opts.packName, publisher: opts.packPublisher }).send(jid, q(opts.quoted))
+		stickerPackMessage:
+			(sock: SocketClient) =>
+			(jid: string, data: any, opts: Record<string, any> = {}) =>
+				new StickerPack(sock)
+					.from(data, { name: opts.packName, publisher: opts.packPublisher })
+					.send(jid, q(opts.quoted))
 	}
 
 	setStickers(s: any): this {
@@ -1024,18 +1296,31 @@ export class StickerPack extends BaseBuilder {
 		const { quoted, ...passOpts } = opts
 		// prepareStickerPackMessage se añade a ./messages.ts en este mismo PR;
 		// su tipo de retorno aún no está fijado, por eso el resultado es `any`.
-		const result: any = await prepareStickerPackMessage(this.data as StickerPackMessageOptions, { upload: this.client.waUploadToServer, logger: this.client.logger, ...passOpts } as any)
+		const result: any = await prepareStickerPackMessage(
+			this.data as StickerPackMessageOptions,
+			{ upload: this.client.waUploadToServer, logger: this.client.logger, ...passOpts } as any
+		)
 		if (result?.isBatched) {
 			let last: WAMessage | undefined
 			for (let i = 0; i < result.stickerPackMessage.length; i++) {
-				const msg = await generateWAMessageFromContent(jid, { stickerPackMessage: result.stickerPackMessage[i] }, { userJid, quoted })
+				const msg = await generateWAMessageFromContent(
+					jid,
+					{ stickerPackMessage: result.stickerPackMessage[i] },
+					{ userJid, quoted }
+				)
 				await this.client.relayMessage(jid, msg.message, { messageId: msg.key.id })
 				last = msg
 				if (i < result.stickerPackMessage.length - 1) await delay(2000)
 			}
+
 			return last
 		}
-		const msg = await generateWAMessageFromContent(jid, { stickerPackMessage: result?.stickerPackMessage ?? result }, { userJid, quoted })
+
+		const msg = await generateWAMessageFromContent(
+			jid,
+			{ stickerPackMessage: result?.stickerPackMessage ?? result },
+			{ userJid, quoted }
+		)
 		await this.client.relayMessage(jid, msg.message, { messageId: msg.key.id })
 		return msg
 	}
@@ -1047,4 +1332,3 @@ export class StickerPack extends BaseBuilder {
 // renderizado de IA, no constructores de botones.
 // Tampoco se portan buildAutoBuilders / getAutoBuilders: derivan builders por
 // reflexión del proto y son frágiles.
-
