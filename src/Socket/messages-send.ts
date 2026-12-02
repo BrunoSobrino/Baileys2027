@@ -178,7 +178,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		const node: BinaryNode = {
 			tag: 'receipt',
 			attrs: {
-				id: messageIds[0]!
+				id: messageIds[0]
 			}
 		}
 		const isReadReceipt = type === 'read' || type === 'read-self'
@@ -285,7 +285,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			if (useCache) {
 				const devices =
 					mgetDevices?.[user!] ||
-					(userDevicesCache.mget ? undefined : ((await userDevicesCache.get(user!)) as FullJid[]))
+					(userDevicesCache.mget ? undefined : ((await userDevicesCache.get(user)) as FullJid[]))
 				if (devices) {
 					const devicesWithJid = devices.map(d => ({
 						...d,
@@ -343,7 +343,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			const extracted = extractDeviceJids(
 				result?.list,
 				authState.creds.me!.id,
-				authState.creds.me!.lid!,
+				authState.creds.me!.lid,
 				ignoreZeroDevices
 			)
 			const deviceMap: { [_: string]: FullJid[] } = {}
@@ -859,8 +859,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 						// Use conversation-appropriate sender identity
 						const senderIdentity =
 							isLid && meLid
-								? jidEncode(jidDecode(meLid)?.user!, 'lid', undefined)
-								: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
+								? jidEncode(jidDecode(meLid)?.user, 'lid', undefined)
+								: jidEncode(jidDecode(meId)?.user, 's.whatsapp.net', undefined)
 
 						// Enumerate devices for sender and target with consistent addressing
 						const sessionDevices = await getUSyncDevices([senderIdentity, jid], true, false)
@@ -1031,7 +1031,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				;(stanza.content as BinaryNode[]).push({
 					tag: 'device-identity',
 					attrs: {},
-					content: encodeSignedDeviceIdentity(authState.creds.account!, true)
+					content: encodeSignedDeviceIdentity(authState.creds.account, true)
 				})
 
 				logger.debug({ jid }, 'adding device identity')
@@ -1302,17 +1302,17 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 							error = result.error
 						} else {
 							try {
-								const media = decryptMediaRetryData(result.media!, mediaKey, result.key.id!)
+								const media = decryptMediaRetryData(result.media, mediaKey, result.key.id)
 								if (media.result !== proto.MediaRetryNotification.ResultType.SUCCESS) {
 									const resultStr = proto.MediaRetryNotification.ResultType[media.result!]
 									throw new Boom(`Media re-upload failed by device (${resultStr})`, {
 										data: media,
-										statusCode: getStatusCodeForMediaRetry(media.result!) || 404
+										statusCode: getStatusCodeForMediaRetry(media.result) || 404
 									})
 								}
 
 								content.directPath = media.directPath
-								content.url = getUrlFromDirectPath(content.directPath!, mediaHost)
+								content.url = getUrlFromDirectPath(content.directPath, mediaHost)
 
 								logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful')
 							} catch (err: any) {
@@ -1397,6 +1397,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					if (!isNewsletter && isQuizMessage) {
 						throw new Boom('Quiz are only allowed for newsletter', { statusCode: 400 })
 					}
+
 					additionalNodes.push({
 						tag: 'meta',
 						attrs: {
@@ -1413,7 +1414,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					} as BinaryNode)
 				}
 
-				await relayMessage(jid, fullMsg.message!, {
+				await relayMessage(jid, fullMsg.message, {
 					messageId: fullMsg.key.id!,
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
 					additionalAttributes,
