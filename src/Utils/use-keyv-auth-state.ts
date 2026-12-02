@@ -1,5 +1,5 @@
 import { proto } from '../../WAProto/index.js'
-import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap, SignalDataSet } from '../Types'
+import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON } from './generics'
 import logger from './logger'
@@ -39,12 +39,14 @@ export const bootstrapCreds = (raw: any): AuthenticationCreds => raw ?? initAuth
 export const patchAppStateKey = (type: string, v: any) =>
 	type === 'app-state-sync-key' && v ? proto.Message.AppStateSyncKeyData.fromObject(v) : v
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const ser = (v: any) => (v == null ? null : JSON.parse(JSON.stringify(v, BufferJSON.replacer)))
+export const ser = (v: any) =>
+	v === null || v === undefined ? null : JSON.parse(JSON.stringify(v, BufferJSON.replacer))
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const deser = (raw: any): any => {
-	if (raw == null) {
+	if (raw === null || raw === undefined) {
 		return null
 	}
+
 	let p: any =
 		typeof raw === 'string'
 			? (() => {
@@ -56,15 +58,25 @@ export const deser = (raw: any): any => {
 				})()
 			: raw
 	let depth = 0
-	while (depth++ < 3 && p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).length === 1 && 'value' in p) {
+	while (
+		depth++ < 3 &&
+		p &&
+		typeof p === 'object' &&
+		!Array.isArray(p) &&
+		Object.keys(p).length === 1 &&
+		'value' in p
+	) {
 		p = p.value
 	}
-	if (p == null) {
+
+	if (p === null || p === undefined) {
 		return null
 	}
+
 	if (typeof p === 'object' && '__checksum' in p && 'data' in p) {
 		p = p.data
 	}
+
 	return JSON.parse(JSON.stringify(p), BufferJSON.reviver)
 }
 
@@ -78,12 +90,14 @@ const resolveAdapter = async (conn: string, col?: string, namespace?: string): P
 	if (_adapterCache.has(ck)) {
 		return _adapterCache.get(ck)
 	}
+
 	let protocol: string
 	try {
 		protocol = new URL(conn).protocol
 	} catch {
 		throw new Error(`[Auth] Invalid connection string: "${conn}"`)
 	}
+
 	const pkg = PROTOCOL_ADAPTERS[protocol]
 	if (!pkg) {
 		throw new Error(
@@ -92,6 +106,7 @@ const resolveAdapter = async (conn: string, col?: string, namespace?: string): P
 				.join(', ')}`
 		)
 	}
+
 	let mod: any
 	try {
 		mod = await import(pkg)
@@ -99,23 +114,27 @@ const resolveAdapter = async (conn: string, col?: string, namespace?: string): P
 		if (e.code === 'ERR_MODULE_NOT_FOUND') {
 			throw new Error(`[Auth] "${pkg}" adapter is required — please run: npm i ${pkg}`)
 		}
+
 		throw e
 	}
-	const Adapter = mod.default ?? mod[Object.keys(mod)[0]!]
+
+	const Adapter = mod.default ?? mod[Object.keys(mod)[0]]
 	const optKey = COLLECTION_KEY[pkg]
 	const adapter = col && optKey ? new Adapter({ url: conn, uri: conn, [optKey]: col }) : new Adapter(conn)
 	adapter.setMaxListeners?.(0)
 	if (namespace) {
 		adapter.namespace = namespace
 	}
+
 	_adapterCache.set(ck, adapter)
 	return adapter
 }
 
 const resolveStore = async (backend: any, col?: string, namespace?: string): Promise<any> => {
-	if (backend == null) {
+	if (backend === null || backend === undefined) {
 		return null
 	}
+
 	if (typeof backend === 'string') {
 		return resolveAdapter(backend, col, namespace)
 	}
@@ -131,11 +150,13 @@ const resolveStore = async (backend: any, col?: string, namespace?: string): Pro
 	if (KeyvClass && backend instanceof KeyvClass) {
 		return backend.opts?.store ?? backend.store ?? null
 	}
+
 	// Scoped prototype namespace so we don't mutate the original store instance
 	const scoped = Object.create(backend)
 	if (namespace) {
 		scoped.namespace = namespace
 	}
+
 	return scoped
 }
 
@@ -147,6 +168,7 @@ const makeKeyv = async (store: any, namespace?: string): Promise<any> => {
 	} catch {
 		throw new Error('[Auth] The "keyv" package is required to use useKeyvAuthState — please run: npm i keyv')
 	}
+
 	const keyv = store ? new KeyvClass({ store, namespace }) : new KeyvClass({ namespace })
 	keyv.setMaxListeners?.(0)
 	return keyv
@@ -157,18 +179,24 @@ const makeKeyv = async (store: any, namespace?: string): Promise<any> => {
 const _keyvCache = new WeakMap<object, Map<string, any>>()
 
 const getKeyv = async (store: any, namespace?: string): Promise<any> => {
-	const bind = (k: any) => (k.on?.('error', (err: any) => logger.warn({ err: err?.message, namespace }, '[Auth] store error')), k)
+	const bind = (k: any) => (
+		k.on?.('error', (err: any) => logger.warn({ err: err?.message, namespace }, '[Auth] store error')),
+		k
+	)
 	if (!store) {
 		return bind(await makeKeyv(null, namespace))
 	}
+
 	if (!_keyvCache.has(store)) {
 		_keyvCache.set(store, new Map())
 	}
+
 	const nsMap = _keyvCache.get(store)!
 	const key = namespace ?? ''
 	if (nsMap.has(key)) {
 		return nsMap.get(key)
 	}
+
 	const keyv = bind(await makeKeyv(store, namespace))
 	nsMap.set(key, keyv)
 	return keyv
@@ -191,10 +219,12 @@ const resolveBackendMap = async (backend: any, sessionId: string, collectionName
 		const keyv = await getKeyv(store, sessionId)
 		return { get: () => keyv, all: [keyv], stores: [store] }
 	}
+
 	const entries = Object.entries(backend)
 	if (!entries.length) {
 		throw new Error('[Auth] backend map must have at least one entry')
 	}
+
 	const resolved = new Map<any, { store: any; keyv: any }>()
 	for (const [, b] of entries) {
 		if (!resolved.has(b)) {
@@ -202,8 +232,9 @@ const resolveBackendMap = async (backend: any, sessionId: string, collectionName
 			resolved.set(b, { store, keyv: await getKeyv(store, sessionId) })
 		}
 	}
+
 	const typeMap = Object.fromEntries(entries.map(([type, b]) => [type, resolved.get(b)!.keyv]))
-	const defaultKeyv = resolved.get(entries[0]![1])!.keyv
+	const defaultKeyv = resolved.get(entries[0][1])!.keyv
 	return {
 		get: (type: string) => typeMap[type] ?? defaultKeyv,
 		all: [...new Set([...resolved.values()].map(r => r.keyv))],
@@ -258,7 +289,7 @@ export const useKeyvAuthState = async (
 
 	const kn = (type: string, id: string) => `${type}-${id}`
 	const credsKey = 'creds'
-	let creds = bootstrapCreds(deser(await credsKeyv.get(credsKey)))
+	const creds = bootstrapCreds(deser(await credsKeyv.get(credsKey)))
 	let cleanupRunning = false,
 		lastCleanupAt = 0,
 		lastCleanedId = creds.nextPreKeyId
@@ -267,16 +298,19 @@ export const useKeyvAuthState = async (
 		if (cleanupRunning || Date.now() - lastCleanupAt < CLEANUP_INTERVAL_MS) {
 			return
 		}
+
 		cleanupRunning = true
 		try {
 			const minId = creds.nextPreKeyId - preKeyRetention
 			if (minId <= 0) {
 				return
 			}
+
 			const ids: string[] = []
 			for (let id = Math.max(0, lastCleanedId - preKeyRetention); id < minId; id++) {
 				ids.push(kn('pre-key', String(id)))
 			}
+
 			if (ids.length) {
 				const preKeyBackend = bmap.get('pre-key')
 				if (typeof preKeyBackend.deleteMany === 'function') {
@@ -285,6 +319,7 @@ export const useKeyvAuthState = async (
 					await Promise.all(ids.map(id => preKeyBackend.delete(id)))
 				}
 			}
+
 			lastCleanupAt = Date.now()
 			lastCleanedId = creds.nextPreKeyId
 		} catch (e: any) {
@@ -293,6 +328,7 @@ export const useKeyvAuthState = async (
 			cleanupRunning = false
 		}
 	}
+
 	cleanOldPreKeys().catch(() => {})
 
 	const keys = {
@@ -300,6 +336,7 @@ export const useKeyvAuthState = async (
 			if (!ids.length) {
 				return {}
 			}
+
 			const keyv = bmap.get(type)
 			let raws: any[]
 			if (typeof keyv.getMany === 'function') {
@@ -307,6 +344,7 @@ export const useKeyvAuthState = async (
 			} else {
 				raws = await Promise.all(ids.map(id => keyv.get(kn(type, id))))
 			}
+
 			return Object.fromEntries(ids.map((id, i) => [id, patchAppStateKey(type as string, deser(raws[i]))]))
 		},
 		set: async (data: SignalDataSet) => {
@@ -316,17 +354,19 @@ export const useKeyvAuthState = async (
 				if (!byKeyv.has(keyv)) {
 					byKeyv.set(keyv, { sets: [], dels: [] })
 				}
+
 				const bucket = byKeyv.get(keyv)!
 				for (const id in (data as any)[type]) {
 					const v = (data as any)[type][id],
 						k = kn(type, id)
-					if (v != null) {
+					if (v !== null && v !== undefined) {
 						bucket.sets.push({ key: k, value: ser(v) })
 					} else {
 						bucket.dels.push(k)
 					}
 				}
 			}
+
 			await Promise.all(
 				[...byKeyv.entries()].map(([keyv, { sets, dels }]) =>
 					Promise.all([
@@ -350,6 +390,7 @@ export const useKeyvAuthState = async (
 		if (creds.nextPreKeyId - lastCleanedId >= cleanupThreshold) {
 			cleanOldPreKeys().catch(() => {})
 		}
+
 		await credsKeyv.set(credsKey, ser(creds))
 	}
 
@@ -359,6 +400,7 @@ export const useKeyvAuthState = async (
 		} catch (e: any) {
 			logger.warn({ err: e.message, sessionId }, '[Auth] clearSession failed')
 		}
+
 		bmap.stores?.forEach(store => {
 			const nsMap = _keyvCache.get(store)
 			if (nsMap) {
@@ -370,7 +412,11 @@ export const useKeyvAuthState = async (
 	return { state: { creds, keys }, saveCreds, clearSession }
 }
 
-export const hasKeyvAuth = async (sessionId: string, backend: any, opts: KeyvAuthStateOptions = {}): Promise<boolean> => {
+export const hasKeyvAuth = async (
+	sessionId: string,
+	backend: any,
+	opts: KeyvAuthStateOptions = {}
+): Promise<boolean> => {
 	try {
 		const b = isMultiBackend(backend) ? Object.values(backend)[0] : backend
 		const bmap = await resolveBackendMap(b, sessionId, opts.collectionName ?? DEFAULT_COLLECTION_NAME)
