@@ -118,7 +118,7 @@ const resolveAdapter = async (conn: string, col?: string, namespace?: string): P
 		throw e
 	}
 
-	const Adapter = mod.default ?? mod[Object.keys(mod)[0]]
+	const Adapter = mod.default ?? mod[Object.keys(mod)[0]!]
 	const optKey = COLLECTION_KEY[pkg]
 	const adapter = col && optKey ? new Adapter({ url: conn, uri: conn, [optKey]: col }) : new Adapter(conn)
 	adapter.setMaxListeners?.(0)
@@ -234,7 +234,7 @@ const resolveBackendMap = async (backend: any, sessionId: string, collectionName
 	}
 
 	const typeMap = Object.fromEntries(entries.map(([type, b]) => [type, resolved.get(b)!.keyv]))
-	const defaultKeyv = resolved.get(entries[0][1])!.keyv
+	const defaultKeyv = resolved.get(entries[0]![1])!.keyv
 	return {
 		get: (type: string) => typeMap[type] ?? defaultKeyv,
 		all: [...new Set([...resolved.values()].map(r => r.keyv))],
