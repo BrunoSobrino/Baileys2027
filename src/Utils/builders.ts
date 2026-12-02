@@ -762,7 +762,7 @@ export class Button {
 
 	async send(jid: string, opts: BuilderSendOptions = {}): Promise<WAMessage> {
 		const msg = await this.build(jid, opts)
-		const bizNode = getBizBinaryNode(msg.message)
+		const bizNode = getBizBinaryNode(msg.message!)
 		const additionalNodes = [...(opts.additionalNodes || []), ...(bizNode ? [bizNode] : [])]
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
@@ -841,7 +841,7 @@ export class Interactive extends BaseBuilder {
 			{ interactiveMessage: interactive },
 			{ userJid, quoted: opts.quoted, ephemeralExpiration: opts.ephemeralExpiration }
 		)
-		const bizNode = getBizBinaryNode(msg.message)
+		const bizNode = getBizBinaryNode(msg.message!)
 		const additionalNodes = [...(opts.additionalNodes || []), ...(bizNode ? [bizNode] : [])]
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
@@ -983,7 +983,7 @@ export class Carousel extends BaseBuilder {
 			},
 			{ userJid: this.client.user?.id, quoted: opts.quoted, ephemeralExpiration: opts.ephemeralExpiration }
 		)
-		const bizNode = getBizBinaryNode(msg.message)
+		const bizNode = getBizBinaryNode(msg.message!)
 		const additionalNodes = [...(opts.additionalNodes || []), ...(bizNode ? [bizNode] : [])]
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
@@ -1139,7 +1139,7 @@ export class Payment extends BaseBuilder {
 			},
 			{ userJid: this.client.user?.id }
 		)
-		const bizNode = getBizBinaryNode(msg.message)
+		const bizNode = getBizBinaryNode(msg.message!)
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes: bizNode ? [bizNode] : []
@@ -1189,7 +1189,7 @@ export class Order extends BaseBuilder {
 			},
 			{ userJid, quoted: opts.quoted }
 		)
-		const bizNode = getBizBinaryNode(msg.message)
+		const bizNode = getBizBinaryNode(msg.message!)
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes: bizNode ? [bizNode] : []
@@ -1265,7 +1265,7 @@ export class EventBuilder extends BaseBuilder {
 			},
 			{ userJid: this.client.user?.id, quoted: opts.quoted }
 		)
-		const bizNode = getBizBinaryNode(msg.message)
+		const bizNode = getBizBinaryNode(msg.message!)
 		await this.client.relayMessage(jid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes: [{ tag: 'meta', attrs: { event_type: 'creation' } }, ...(bizNode ? [bizNode] : [])]
