@@ -180,7 +180,8 @@ const _keyvCache = new WeakMap<object, Map<string, any>>()
 
 const getKeyv = async (store: any, namespace?: string): Promise<any> => {
 	const bind = (k: any) => (
-		k.on?.('error', (err: any) => logger.warn({ err: err?.message, namespace }, '[Auth] store error')), k
+		k.on?.('error', (err: any) => logger.warn({ err: err?.message, namespace }, '[Auth] store error')),
+		k
 	)
 	if (!store) {
 		return bind(await makeKeyv(null, namespace))
