@@ -35,7 +35,7 @@ import {
 import { generateMessageIDV2 } from './generics.js'
 import { getBizBinaryNode } from './biz-node.js'
 import type { BinaryNode } from '../WABinary'
-import type { AnyMediaMessageContent, WAMessage } from '../Types'
+import type { AnyMessageContent, AnyMediaMessageContent, StickerPackMessageOptions, WAMessage } from '../Types'
 
 // TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
 // compile mientras se integra con el tipo WASocket del repo.
@@ -239,7 +239,7 @@ export async function handleGroupStatus(sock: SocketClient, jid: string, content
 			backgroundColor: content.backgroundColor || getRandomHex()
 		})
 	}
-	const msg = await generateWAMessage(jid, content, genOptions)
+	const msg = await generateWAMessage(jid, content as AnyMessageContent, genOptions)
 	return sock.relayMessage(jid, msg.message, {
 		messageId: msg.key.id,
 		additionalNodes: [{ tag: 'meta', attrs: { is_group_status: 'true' }, content: undefined }]
@@ -254,11 +254,18 @@ export async function handleStatusMention(sock: SocketClient, jid: string, d: Re
 		statusJidList: [d.mentions, userJid].filter(Boolean),
 		additionalNodes: [{ tag: 'meta', attrs: {}, content: [{ tag: 'mentioned_users', attrs: {}, content: [{ tag: 'to', attrs: { jid: d.mentions }, content: undefined }] }] }]
 	})
+	// El proto oficial tiene statusMentionMessage como FutureProofMessage
+	// (campo 87 de IMessage) y el ProtocolMessage lleva `key`, no `messageId`.
 	const mentionMsg = await generateWAMessageFromContent(
 		jid,
 		{
-			statusMentionMessage: proto.Message.StatusMentionMessage.create({
-				message: { protocolMessage: proto.Message.ProtocolMessage.create({ messageId: statusMsg?.key?.id ?? d.mentions, type: proto.Message.ProtocolMessage.Type.STATUS_MENTION_MESSAGE }) }
+			statusMentionMessage: proto.Message.FutureProofMessage.create({
+				message: {
+					protocolMessage: proto.Message.ProtocolMessage.create({
+						key: { id: statusMsg?.key?.id ?? generateMessageIDV2(), remoteJid: 'status@broadcast', fromMe: true },
+						type: proto.Message.ProtocolMessage.Type.STATUS_MENTION_MESSAGE
+					})
+				}
 			})
 		},
 		{ userJid }
@@ -278,7 +285,7 @@ export async function handlePollResult(sock: SocketClient, jid: string, p: Recor
 				pollVotes: (p.pollVotes ?? []).map((v: Record<string, any>) =>
 					proto.Message.PollResultSnapshotMessage.PollVote.create({
 						optionName: v.optionName,
-						optionVoteCount: String(v.optionVoteCount ?? 0)
+						optionVoteCount: v.optionVoteCount ?? 0
 					})
 				),
 				contextInfo: proto.ContextInfo.create({ isForwarded: true, forwardingScore: 1 })
@@ -590,7 +597,7 @@ export class Interactive extends BaseBuilder {
 		if (i.thumbnail) media = await prepareWAMessageMedia({ image: { url: i.thumbnail } }, { upload })
 		else if (i.image) media = await prepareWAMessageMedia({ image: i.image }, { upload })
 		else if (i.video) media = await prepareWAMessageMedia({ video: i.video }, { upload })
-		else if (i.document) media = await prepareWAMessageMedia({ document: i.document }, { upload })
+		else if (i.document) media = await prepareWAMessageMedia({ document: i.document, mimetype: i.mimetype ?? 'application/octet-stream' }, { upload })
 		const bodyText = i.body?.text ?? i.title ?? ''
 		const footerText = typeof i.footer === 'string' ? i.footer : i.footer?.text ?? ''
 		const headerTitle = typeof i.header === 'string' ? i.header : i.header?.title ?? ''
@@ -895,7 +902,7 @@ export class Order extends BaseBuilder {
 		const userJid = this.client.user?.id
 		const cleanJid = (id?: string | null): string | null => {
 			if (!id) return null
-			const [user] = id.split(':')
+			const user = id.split(':')[0] ?? ''
 			return user.includes('@') ? user : `${user}@s.whatsapp.net`
 		}
 		const seller = cleanJid(o.sellerJid) ?? cleanJid(userJid) ?? cleanJid(jid) ?? '0@s.whatsapp.net'
@@ -929,10 +936,10 @@ export class Order extends BaseBuilder {
 }
 
 // ─── Event ────────────────────────────────────────────────────────────────────
-export class Event extends BaseBuilder {
+export class EventBuilder extends BaseBuilder {
 	static dispatchKeys = ['eventMessage']
 	static shortcuts = {
-		sendEventMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new Event(sock).from(data).send(jid, q(quoted))
+		sendEventMessage: (sock: SocketClient) => (jid: string, data: any, quoted?: WAMessage) => new EventBuilder(sock).from(data).send(jid, q(quoted))
 	}
 
 	setName(n: string): this {
@@ -1017,7 +1024,7 @@ export class StickerPack extends BaseBuilder {
 		const { quoted, ...passOpts } = opts
 		// prepareStickerPackMessage se añade a ./messages.ts en este mismo PR;
 		// su tipo de retorno aún no está fijado, por eso el resultado es `any`.
-		const result: any = await prepareStickerPackMessage(this.data, { upload: this.client.waUploadToServer, logger: this.client.logger, ...passOpts } as any)
+		const result: any = await prepareStickerPackMessage(this.data as StickerPackMessageOptions, { upload: this.client.waUploadToServer, logger: this.client.logger, ...passOpts } as any)
 		if (result?.isBatched) {
 			let last: WAMessage | undefined
 			for (let i = 0; i < result.stickerPackMessage.length; i++) {
