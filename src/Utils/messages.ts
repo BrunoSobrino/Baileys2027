@@ -20,6 +20,7 @@ import type {
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	MessageWithContextInfo,
+	StickerPackMessageOptions,
 	WAMediaUpload,
 	WAMessage,
 	WAMessageContent,
@@ -37,10 +38,14 @@ import {
 	generateThumbnail,
 	getAudioDuration,
 	getAudioWaveform,
+	getImageProcessingLibrary,
 	getRawMediaUploadData,
+	getStream,
+	toBuffer,
 	type MediaDownloadOptions
 } from './messages-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { zip } from './zip'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -392,6 +397,239 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
 }
 
+const STICKER_PACK_CONCURRENCY_LIMIT = 15
+
+const isWebPBuffer = (buffer: Buffer): boolean =>
+	buffer.length >= 12 &&
+	buffer[0] === 0x52 &&
+	buffer[1] === 0x49 &&
+	buffer[2] === 0x46 &&
+	buffer[3] === 0x46 &&
+	buffer[8] === 0x57 &&
+	buffer[9] === 0x45 &&
+	buffer[10] === 0x42 &&
+	buffer[11] === 0x50
+
+const isAnimatedWebP = (buffer: Buffer): boolean => {
+	if (!isWebPBuffer(buffer)) {
+		return false
+	}
+	let offset = 12
+	while (offset < buffer.length - 8) {
+		const chunkFourCC = buffer.toString('ascii', offset, offset + 4)
+		const chunkSize = buffer.readUInt32LE(offset + 4)
+		if (chunkFourCC === 'VP8X') {
+			const flagsOffset = offset + 8
+			if (flagsOffset < buffer.length && (buffer[flagsOffset]! & 0x02) !== 0) {
+				return true
+			}
+		} else if (chunkFourCC === 'ANIM' || chunkFourCC === 'ANMF') {
+			return true
+		}
+		offset += 8 + chunkSize + (chunkSize % 2)
+	}
+	return false
+}
+
+/**
+ * Prepara un paquete de stickers para enviar (máx. 60 stickers, exige portada).
+ * Convierte cada sticker a WebP 512x512, los empaqueta en un ZIP, lo sube
+ * cifrado y devuelve el StickerPackMessage listo para enviar.
+ */
+export const prepareStickerPackMessage = async (
+	message: StickerPackMessageOptions,
+	options: MessageContentGenerationOptions
+) => {
+	const { cover, stickers = [], name = '📦 Sticker Pack', publisher = '', description = '' } = message
+	if (stickers.length > 60) {
+		throw new Boom('Sticker pack exceeds the maximum limit of 60 stickers', { statusCode: 400 })
+	}
+	if (stickers.length === 0) {
+		throw new Boom('Sticker pack must contain at least one sticker', { statusCode: 400 })
+	}
+	if (!cover) {
+		throw new Boom('Sticker pack must contain a cover', { statusCode: 400 })
+	}
+
+	const logger = options.logger
+	let cacheableKey: string | false = false
+	if (Array.isArray(stickers) && stickers.length && options.mediaCache) {
+		const urls: string[] = []
+		for (const s of stickers) {
+			if (typeof s.data === 'object' && (s.data as any)?.url) {
+				urls.push((s.data as any).url)
+			}
+		}
+		if (urls.length > 0) {
+			cacheableKey = 'sticker:' + urls.join('@')
+		}
+	}
+	if (cacheableKey) {
+		const mediaBuff = await options.mediaCache.get(cacheableKey)
+		if (mediaBuff) {
+			logger?.debug({ cacheableKey }, 'got media cache hit')
+			return proto.Message.StickerPackMessage.decode(mediaBuff)
+		}
+	}
+
+	const lib = await getImageProcessingLibrary()
+	const hasSharp = 'sharp' in lib && !!(lib as any).sharp?.default
+	const hasJimp = 'jimp' in lib && !!(lib as any).jimp?.Jimp
+
+	const stickerPackIdValue = generateMessageIDV2()
+	const stickerData: Record<string, [Uint8Array, { level: number }]> = {}
+	const stickerMetadata = new Array(stickers.length)
+	for (let i = 0; i < stickers.length; i += STICKER_PACK_CONCURRENCY_LIMIT) {
+		const promises: Promise<void>[] = []
+		const chunkEnd = Math.min(i + STICKER_PACK_CONCURRENCY_LIMIT, stickers.length)
+		for (let j = i; j < chunkEnd; j++) {
+			promises.push(
+				(async index => {
+					const sticker = stickers[index]!
+					const { stream } = await getStream(sticker.data)
+					const buffer = await toBuffer(stream)
+					let webpBuffer: Buffer
+					let isAnimated = false
+					if (isWebPBuffer(buffer)) {
+						webpBuffer = buffer
+						isAnimated = isAnimatedWebP(buffer)
+					} else if (hasSharp) {
+						webpBuffer = await (lib as any).sharp
+							.default(buffer)
+							.resize(512, 512, { fit: 'inside' })
+							.webp({ quality: 80 })
+							.toBuffer()
+					} else if (hasJimp) {
+						const jimpImage = await (lib as any).jimp.Jimp.read(buffer)
+						webpBuffer = await jimpImage.resize({ w: 512, h: 512 }).getBuffer('image/webp', { quality: 80 })
+					} else {
+						throw new Boom(
+							`Sticker at index ${index} is not in WebP format, and no image processing library (sharp or jimp) is available to convert it.`,
+							{ statusCode: 400 }
+						)
+					}
+					if (webpBuffer.length > 1024 * 1024) {
+						throw new Boom(`Sticker at index ${index} exceeds the 1MB size limit`, { statusCode: 400 })
+					}
+					const hash = sha256(webpBuffer).toString('base64').replace(/\//g, '-')
+					const fileName = `${hash}.webp`
+					stickerData[fileName] = [new Uint8Array(webpBuffer), { level: 0 }]
+					stickerMetadata[index] = {
+						fileName,
+						mimetype: 'image/webp',
+						isAnimated,
+						emojis: sticker.emojis || ['✨'],
+						accessibilityLabel: sticker.accessibilityLabel || '‎'
+					}
+				})(j)
+			)
+		}
+		await Promise.all(promises)
+	}
+
+	const trayIconFileName = `${stickerPackIdValue}.webp`
+	const { stream: coverStream } = await getStream(cover)
+	const coverBuffer = await toBuffer(coverStream)
+	let coverWebpBuffer: Buffer
+	if (isWebPBuffer(coverBuffer)) {
+		coverWebpBuffer = coverBuffer
+	} else if (hasSharp) {
+		coverWebpBuffer = await (lib as any).sharp
+			.default(coverBuffer)
+			.resize(512, 512, { fit: 'inside' })
+			.webp({ quality: 80 })
+			.toBuffer()
+	} else if (hasJimp) {
+		const jimpImage = await (lib as any).jimp.Jimp.read(coverBuffer)
+		coverWebpBuffer = await jimpImage.resize({ w: 512, h: 512 }).getBuffer('image/webp', { quality: 80 })
+	} else {
+		throw new Boom(
+			'Cover image is not in WebP format, and no image processing library (sharp or jimp) is available to convert it.',
+			{ statusCode: 400 }
+		)
+	}
+	stickerData[trayIconFileName] = [new Uint8Array(coverWebpBuffer), { level: 0 }]
+
+	const zipBuffer = await new Promise<Buffer>((resolve, reject) => {
+		zip(stickerData, (error, data) => (error ? reject(error) : resolve(Buffer.from(data!))))
+	})
+	const stickerPackUpload = await encryptedStream(zipBuffer, 'sticker-pack', { logger, opts: options.options })
+	let stickerPackUploadResult: any
+	try {
+		stickerPackUploadResult = await options.upload!(stickerPackUpload.encFilePath, {
+			fileEncSha256B64: stickerPackUpload.fileEncSha256.toString('base64'),
+			mediaType: 'sticker-pack',
+			timeoutMs: options.mediaUploadTimeoutMs
+		})
+	} finally {
+		fs.unlink(stickerPackUpload.encFilePath).catch(() => logger?.warn('failed to remove tmp file'))
+	}
+
+	const obj: any = {
+		name,
+		publisher,
+		stickerPackId: stickerPackIdValue,
+		packDescription: description,
+		stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
+		stickerPackSize: zipBuffer.length,
+		stickers: stickerMetadata,
+		fileSha256: stickerPackUpload.fileSha256,
+		fileEncSha256: stickerPackUpload.fileEncSha256,
+		mediaKey: stickerPackUpload.mediaKey,
+		directPath: stickerPackUploadResult.directPath,
+		fileLength: stickerPackUpload.fileLength,
+		mediaKeyTimestamp: unixTimestampSeconds(),
+		trayIconFileName
+	}
+
+	try {
+		let thumbnailBuffer: Buffer | undefined
+		if (hasSharp) {
+			thumbnailBuffer = await (lib as any).sharp.default(coverBuffer).resize(252, 252).jpeg().toBuffer()
+		} else if (hasJimp) {
+			const jimpImage = await (lib as any).jimp.Jimp.read(coverBuffer)
+			thumbnailBuffer = await jimpImage.resize({ w: 252, h: 252 }).getBuffer('image/jpeg')
+		} else {
+			thumbnailBuffer = coverWebpBuffer
+		}
+		if (!thumbnailBuffer || thumbnailBuffer.length === 0) {
+			throw new Error('Failed to generate thumbnail buffer')
+		}
+
+		const thumbUpload = await encryptedStream(thumbnailBuffer, 'thumbnail-sticker-pack', {
+			logger,
+			opts: options.options,
+			mediaKey: stickerPackUpload.mediaKey
+		})
+		let thumbUploadResult: any
+		try {
+			thumbUploadResult = await options.upload!(thumbUpload.encFilePath, {
+				fileEncSha256B64: thumbUpload.fileEncSha256.toString('base64'),
+				mediaType: 'thumbnail-sticker-pack',
+				timeoutMs: options.mediaUploadTimeoutMs
+			})
+		} finally {
+			fs.unlink(thumbUpload.encFilePath).catch(() => logger?.warn('failed to remove tmp file'))
+		}
+		Object.assign(obj, {
+			thumbnailDirectPath: thumbUploadResult.directPath,
+			thumbnailSha256: thumbUpload.fileSha256,
+			thumbnailEncSha256: thumbUpload.fileEncSha256,
+			thumbnailHeight: 252,
+			thumbnailWidth: 252,
+			imageDataHash: sha256(thumbnailBuffer).toString('base64')
+		})
+	} catch (error) {
+		logger?.warn(`Thumbnail generation failed: ${error}`)
+	}
+
+	if (cacheableKey) {
+		logger?.debug({ cacheableKey }, 'set cache (background)')
+		options.mediaCache!.set(cacheableKey, WAProto.Message.StickerPackMessage.encode(obj).finish())
+	}
+	return WAProto.Message.StickerPackMessage.fromObject(obj)
+}
+
 export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
@@ -544,6 +782,8 @@ export const generateWAMessageContent = async (
 				}
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'stickers')) {
+		m.stickerPackMessage = await prepareStickerPackMessage(message, options)
 	} else if (hasNonNullishProperty(message, 'pin')) {
 		m.pinInChatMessage = {}
 		m.messageContextInfo = {}
@@ -628,12 +868,29 @@ export const generateWAMessageContent = async (
 		const pollCreationMessage = {
 			name: message.poll.name,
 			selectableOptionsCount: message.poll.selectableCount,
-			options: message.poll.values.map(optionName => ({ optionName }))
+			options: message.poll.values.map(optionName => ({ optionName })),
+			endTime: message.poll.endDate ? message.poll.endDate : undefined,
+			hideParticipantName: message.poll.hideVoter ?? false,
+			allowAddOption: message.poll.canAddOption ?? false
 		}
 
 		if (message.poll.toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
+		} else if (message.poll.pollType === 1) {
+			// quiz (v5): solo en newsletters, requiere respuesta correcta
+			if (!message.poll.correctAnswer) {
+				throw new Boom('No "correctAnswer" provided for quiz', { statusCode: 400 })
+			}
+			m.pollCreationMessageV5 = {
+				...pollCreationMessage,
+				correctAnswer: { optionName: message.poll.correctAnswer.toString() },
+				pollType: 1,
+				selectableOptionsCount: 1
+			}
+		} else if (message.poll.hideVoter) {
+			// poll v6: oculta el nombre del votante
+			m.pollCreationMessageV6 = pollCreationMessage
 		} else {
 			if (message.poll.selectableCount === 1) {
 				//poll v3 is for single select polls
