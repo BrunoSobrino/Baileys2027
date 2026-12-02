@@ -744,9 +744,13 @@ export class Button {
 			: undefined
 		const nativeFlow = proto.Message.InteractiveMessage?.NativeFlowMessage?.create({
 			buttons: resolveNativeFlowButtons(this.buttons),
-			messageParamsJson: Object.keys(this.params).length ? JSON.stringify(this.params) : '',
+			...(Object.keys(this.params).length ? { messageParamsJson: JSON.stringify(this.params) } : {}),
 			messageVersion: 1
-		}) ?? { buttons: resolveNativeFlowButtons(this.buttons), messageParamsJson: '', messageVersion: 1 }
+		}) ?? {
+			buttons: resolveNativeFlowButtons(this.buttons),
+			...(Object.keys(this.params).length ? { messageParamsJson: JSON.stringify(this.params) } : {}),
+			messageVersion: 1
+		}
 		return await generateWAMessageFromContent(
 			jid,
 			{
@@ -807,7 +811,7 @@ export class Interactive extends BaseBuilder {
 			const rawButtons = i.buttons ?? nfm.buttons ?? []
 			nativeFlow = {
 				buttons: resolveNativeFlowButtons(rawButtons),
-				messageParamsJson: nfm.messageParamsJson ?? '',
+				...(nfm.messageParamsJson ? { messageParamsJson: nfm.messageParamsJson } : {}),
 				messageVersion: nfm.messageVersion ?? 1
 			}
 		}
