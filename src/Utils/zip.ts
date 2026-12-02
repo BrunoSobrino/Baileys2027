@@ -11,6 +11,7 @@ function crc32Of(buf: Buffer): number {
 	if (typeof (zlib as any).crc32 === 'function') {
 		return (zlib as any).crc32(buf) >>> 0
 	}
+
 	return crc32Fallback(buf)
 }
 
@@ -23,13 +24,16 @@ function crc32Fallback(buf: Buffer): number {
 			for (let k = 0; k < 8; k++) {
 				c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
 			}
+
 			CRC_TABLE[n] = c >>> 0
 		}
 	}
+
 	let crc = 0xffffffff
 	for (let i = 0; i < buf.length; i++) {
-		crc = CRC_TABLE[(crc ^ buf[i]!) & 0xff]! ^ (crc >>> 8)
+		crc = CRC_TABLE[(crc ^ buf[i]!) & 0xff] ^ (crc >>> 8)
 	}
+
 	return (crc ^ 0xffffffff) >>> 0
 }
 
@@ -48,7 +52,7 @@ export function zip(files: Record<string, ZipFileEntry>, callback: (error: Error
 		const { dosTime, dosDate } = dosDateTime()
 
 		for (const filename of Object.keys(files)) {
-			const [rawData, opts = {}] = files[filename]!
+			const [rawData, opts = {}] = files[filename]
 			const data = Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData)
 			const level = opts.level ?? 6
 			const store = level === 0
