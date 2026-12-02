@@ -41,8 +41,8 @@ import {
 	getImageProcessingLibrary,
 	getRawMediaUploadData,
 	getStream,
-	toBuffer,
-	type MediaDownloadOptions
+	type MediaDownloadOptions,
+	toBuffer
 } from './messages-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
 import { zip } from './zip'
@@ -172,7 +172,7 @@ export const prepareWAMessageMedia = async (
 			const obj = proto.Message.decode(mediaBuff)
 			const key = `${mediaType}Message`
 
-			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
+			Object.assign(obj[key as keyof proto.Message], { ...uploadData, media: undefined })
 
 			return obj
 		}
@@ -357,7 +357,7 @@ export const generateForwardMessageContent = (message: WAMessage, forceForward?:
 
 	// hacky copy
 	content = normalizeMessageContent(content)
-	content = proto.Message.decode(proto.Message.encode(content!).finish())
+	content = proto.Message.decode(proto.Message.encode(content).finish())
 
 	let key = Object.keys(content)[0] as keyof proto.IMessage
 
@@ -414,6 +414,7 @@ const isAnimatedWebP = (buffer: Buffer): boolean => {
 	if (!isWebPBuffer(buffer)) {
 		return false
 	}
+
 	let offset = 12
 	while (offset < buffer.length - 8) {
 		const chunkFourCC = buffer.toString('ascii', offset, offset + 4)
@@ -426,8 +427,10 @@ const isAnimatedWebP = (buffer: Buffer): boolean => {
 		} else if (chunkFourCC === 'ANIM' || chunkFourCC === 'ANMF') {
 			return true
 		}
+
 		offset += 8 + chunkSize + (chunkSize % 2)
 	}
+
 	return false
 }
 
@@ -444,9 +447,11 @@ export const prepareStickerPackMessage = async (
 	if (stickers.length > 60) {
 		throw new Boom('Sticker pack exceeds the maximum limit of 60 stickers', { statusCode: 400 })
 	}
+
 	if (stickers.length === 0) {
 		throw new Boom('Sticker pack must contain at least one sticker', { statusCode: 400 })
 	}
+
 	if (!cover) {
 		throw new Boom('Sticker pack must contain a cover', { statusCode: 400 })
 	}
@@ -456,14 +461,16 @@ export const prepareStickerPackMessage = async (
 	if (Array.isArray(stickers) && stickers.length && options.mediaCache) {
 		const urls: string[] = []
 		for (const s of stickers) {
-			if (typeof s.data === 'object' && (s.data as any)?.url) {
-				urls.push((s.data as any).url)
+			if (typeof s.data === 'object' && s.data?.url) {
+				urls.push(s.data.url)
 			}
 		}
+
 		if (urls.length > 0) {
 			cacheableKey = 'sticker:' + urls.join('@')
 		}
 	}
+
 	if (cacheableKey) {
 		const mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
 		if (mediaBuff) {
@@ -508,9 +515,11 @@ export const prepareStickerPackMessage = async (
 							{ statusCode: 400 }
 						)
 					}
+
 					if (webpBuffer.length > 1024 * 1024) {
 						throw new Boom(`Sticker at index ${index} exceeds the 1MB size limit`, { statusCode: 400 })
 					}
+
 					const hash = sha256(webpBuffer).toString('base64').replace(/\//g, '-')
 					const fileName = `${hash}.webp`
 					stickerData[fileName] = [new Uint8Array(webpBuffer), { level: 0 }]
@@ -524,6 +533,7 @@ export const prepareStickerPackMessage = async (
 				})(j)
 			)
 		}
+
 		await Promise.all(promises)
 	}
 
@@ -548,10 +558,11 @@ export const prepareStickerPackMessage = async (
 			{ statusCode: 400 }
 		)
 	}
+
 	stickerData[trayIconFileName] = [new Uint8Array(coverWebpBuffer), { level: 0 }]
 
 	const zipBuffer = await new Promise<Buffer>((resolve, reject) => {
-		zip(stickerData, (error, data) => (error ? reject(error) : resolve(Buffer.from(data!))))
+		zip(stickerData, (error, data) => (error ? reject(error) : resolve(Buffer.from(data))))
 	})
 	const stickerPackUpload = await encryptedStream(zipBuffer, 'sticker-pack', { logger, opts: options.options })
 	let stickerPackUploadResult: any
@@ -592,6 +603,7 @@ export const prepareStickerPackMessage = async (
 		} else {
 			thumbnailBuffer = coverWebpBuffer
 		}
+
 		if (!thumbnailBuffer || thumbnailBuffer.length === 0) {
 			throw new Error('Failed to generate thumbnail buffer')
 		}
@@ -611,6 +623,7 @@ export const prepareStickerPackMessage = async (
 		} finally {
 			fs.unlink(thumbUpload.encFilePath).catch(() => logger?.warn('failed to remove tmp file'))
 		}
+
 		Object.assign(obj, {
 			thumbnailDirectPath: thumbUploadResult.directPath,
 			thumbnailSha256: thumbUpload.fileSha256,
@@ -627,6 +640,7 @@ export const prepareStickerPackMessage = async (
 		logger?.debug({ cacheableKey }, 'set cache (background)')
 		options.mediaCache!.set(cacheableKey, WAProto.Message.StickerPackMessage.encode(obj).finish())
 	}
+
 	return WAProto.Message.StickerPackMessage.fromObject(obj)
 }
 
@@ -882,6 +896,7 @@ export const generateWAMessageContent = async (
 			if (!message.poll.correctAnswer) {
 				throw new Boom('No "correctAnswer" provided for quiz', { statusCode: 400 })
 			}
+
 			m.pollCreationMessageV5 = {
 				...pollCreationMessage,
 				correctAnswer: { optionName: message.poll.correctAnswer.toString() },
@@ -930,7 +945,7 @@ export const generateWAMessageContent = async (
 		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const messageType = Object.keys(m)[0] as Extract<keyof proto.IMessage, MessageWithContextInfo>
 		const key = m[messageType]
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
@@ -961,7 +976,7 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const messageType = Object.keys(m)[0] as Extract<keyof proto.IMessage, MessageWithContextInfo>
 		const key = m[messageType]
 		if ('contextInfo' in key! && !!key.contextInfo) {
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
@@ -1002,7 +1017,7 @@ export const generateWAMessageFromContent = (
 	}
 
 	const innerMessage = normalizeMessageContent(message)!
-	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
+	const key = getContentType(innerMessage)!
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
 
@@ -1023,7 +1038,7 @@ export const generateWAMessageFromContent = (
 
 		const contextInfo: proto.IContextInfo =
 			('contextInfo' in innerMessage[key]! && innerMessage[key]?.contextInfo) || {}
-		contextInfo.participant = jidNormalizedUser(participant!)
+		contextInfo.participant = jidNormalizedUser(participant)
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
 
@@ -1252,18 +1267,16 @@ export function getAggregateVotesInPollMessage(
 		message?.pollCreationMessage?.options ||
 		message?.pollCreationMessageV2?.options ||
 		message?.pollCreationMessageV3?.options ||
+		message?.pollCreationMessageV5?.options ||
 		[]
-	const voteHashMap = opts.reduce(
-		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString()
-			acc[hash] = {
-				name: opt.optionName || '',
-				voters: []
-			}
-			return acc
-		},
-		{} as { [_: string]: VoteAggregation }
-	)
+	const voteHashMap = opts.reduce<Record<string, VoteAggregation>>((acc, opt) => {
+		const hash = sha256(Buffer.from(opt.optionName || '')).toString()
+		acc[hash] = {
+			name: opt.optionName || '',
+			voters: []
+		}
+		return acc
+	}, {})
 
 	for (const update of pollUpdates || []) {
 		const { vote } = update
@@ -1338,7 +1351,7 @@ export const aggregateMessageKeysNotFromMe = (keys: WAMessageKey[]) => {
 				}
 			}
 
-			keyMap[uqKey].messageIds.push(id!)
+			keyMap[uqKey].messageIds.push(id)
 		}
 	}
 
