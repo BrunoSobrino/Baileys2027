@@ -465,7 +465,7 @@ export const prepareStickerPackMessage = async (
 		}
 	}
 	if (cacheableKey) {
-		const mediaBuff = await options.mediaCache.get(cacheableKey)
+		const mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
 		if (mediaBuff) {
 			logger?.debug({ cacheableKey }, 'got media cache hit')
 			return proto.Message.StickerPackMessage.decode(mediaBuff)
@@ -888,9 +888,6 @@ export const generateWAMessageContent = async (
 				pollType: 1,
 				selectableOptionsCount: 1
 			}
-		} else if (message.poll.hideVoter) {
-			// poll v6: oculta el nombre del votante
-			m.pollCreationMessageV6 = pollCreationMessage
 		} else {
 			if (message.poll.selectableCount === 1) {
 				//poll v3 is for single select polls
