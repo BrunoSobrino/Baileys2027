@@ -172,7 +172,7 @@ export const prepareWAMessageMedia = async (
 			const obj = proto.Message.decode(mediaBuff)
 			const key = `${mediaType}Message`
 
-			Object.assign(obj[key as keyof proto.Message], { ...uploadData, media: undefined })
+			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
 
 			return obj
 		}
@@ -357,7 +357,7 @@ export const generateForwardMessageContent = (message: WAMessage, forceForward?:
 
 	// hacky copy
 	content = normalizeMessageContent(content)
-	content = proto.Message.decode(proto.Message.encode(content).finish())
+	content = proto.Message.decode(proto.Message.encode(content!).finish())
 
 	let key = Object.keys(content)[0] as keyof proto.IMessage
 
@@ -461,8 +461,8 @@ export const prepareStickerPackMessage = async (
 	if (Array.isArray(stickers) && stickers.length && options.mediaCache) {
 		const urls: string[] = []
 		for (const s of stickers) {
-			if (typeof s.data === 'object' && s.data?.url) {
-				urls.push(s.data.url)
+			if (typeof s.data === 'object' && (s.data as any)?.url) {
+				urls.push((s.data as any).url)
 			}
 		}
 
@@ -562,7 +562,7 @@ export const prepareStickerPackMessage = async (
 	stickerData[trayIconFileName] = [new Uint8Array(coverWebpBuffer), { level: 0 }]
 
 	const zipBuffer = await new Promise<Buffer>((resolve, reject) => {
-		zip(stickerData, (error, data) => (error ? reject(error) : resolve(Buffer.from(data))))
+		zip(stickerData, (error, data) => (error ? reject(error) : resolve(Buffer.from(data!))))
 	})
 	const stickerPackUpload = await encryptedStream(zipBuffer, 'sticker-pack', { logger, opts: options.options })
 	let stickerPackUploadResult: any
@@ -945,7 +945,7 @@ export const generateWAMessageContent = async (
 		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
-		const messageType = Object.keys(m)[0] as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
 		const key = m[messageType]
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
@@ -976,7 +976,7 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const messageType = Object.keys(m)[0] as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
 		const key = m[messageType]
 		if ('contextInfo' in key! && !!key.contextInfo) {
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
@@ -1017,7 +1017,7 @@ export const generateWAMessageFromContent = (
 	}
 
 	const innerMessage = normalizeMessageContent(message)!
-	const key = getContentType(innerMessage)!
+	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
 
@@ -1038,7 +1038,7 @@ export const generateWAMessageFromContent = (
 
 		const contextInfo: proto.IContextInfo =
 			('contextInfo' in innerMessage[key]! && innerMessage[key]?.contextInfo) || {}
-		contextInfo.participant = jidNormalizedUser(participant)
+		contextInfo.participant = jidNormalizedUser(participant!)
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
 
@@ -1269,14 +1269,17 @@ export function getAggregateVotesInPollMessage(
 		message?.pollCreationMessageV3?.options ||
 		message?.pollCreationMessageV5?.options ||
 		[]
-	const voteHashMap = opts.reduce<Record<string, VoteAggregation>>((acc, opt) => {
-		const hash = sha256(Buffer.from(opt.optionName || '')).toString()
-		acc[hash] = {
-			name: opt.optionName || '',
-			voters: []
-		}
-		return acc
-	}, {})
+	const voteHashMap = opts.reduce(
+		(acc, opt) => {
+			const hash = sha256(Buffer.from(opt.optionName || '')).toString()
+			acc[hash] = {
+				name: opt.optionName || '',
+				voters: []
+			}
+			return acc
+		},
+		{} as { [_: string]: VoteAggregation }
+	)
 
 	for (const update of pollUpdates || []) {
 		const { vote } = update
@@ -1351,7 +1354,7 @@ export const aggregateMessageKeysNotFromMe = (keys: WAMessageKey[]) => {
 				}
 			}
 
-			keyMap[uqKey].messageIds.push(id)
+			keyMap[uqKey].messageIds.push(id!)
 		}
 	}
 
