@@ -37,7 +37,8 @@ export interface HtmlMultiplayerOptions {
 }
 
 /** Escapa `<` y `>` en el JSON inyectado para que no rompa el `<script>`. */
-const escapeForScript = (value: unknown): string => JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+const escapeForScript = (value: unknown): string =>
+	JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
 
 /**
  * Devuelve un `<script>` que expone `window.room`:
@@ -49,7 +50,9 @@ const escapeForScript = (value: unknown): string => JSON.stringify(value).replac
  * backoff exponencial; al ocultarse la página cierra el socket y al volver
  * reconecta.
  */
-export const htmlMultiplayerPrelude = ({ url, room, seat, reconnectMs = 1500, maxReconnectMs = 15000 }: HtmlMultiplayerOptions = {} as HtmlMultiplayerOptions): string => {
+export const htmlMultiplayerPrelude = (
+	{ url, room, seat, reconnectMs = 1500, maxReconnectMs = 15000 }: HtmlMultiplayerOptions = {} as HtmlMultiplayerOptions
+): string => {
 	if (typeof url !== 'string' || !url.startsWith('wss://')) {
 		throw new TypeError('htmlMultiplayerPrelude requires a wss:// url, since the page is not a secure context')
 	}
