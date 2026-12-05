@@ -27,7 +27,7 @@ export const pickSenderKeyRecipients = (
 			continue
 		}
 
-		if (skip && skip(device)) {
+		if (skip?.(device)) {
 			continue
 		}
 
