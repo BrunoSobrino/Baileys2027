@@ -56,9 +56,7 @@ export interface BotSignatureProof {
 	certificateChain: Uint8Array[]
 }
 
-export type BotSignatureVerificationResult =
-	| { status: 'passed' }
-	| { status: 'failed', reason: string }
+export type BotSignatureVerificationResult = { status: 'passed' } | { status: 'failed'; reason: string }
 
 let rootCertificate: X509Certificate | null = null
 
@@ -79,7 +77,11 @@ export interface ConstructSignaturePayloadOptions {
 }
 
 /** Concatena `versión + botFbid + digest`: el payload que se firmó. */
-export const constructSignaturePayload = ({ botFbid, messageDigest, version = BOT_SIGNATURE_VERSION }: ConstructSignaturePayloadOptions): Buffer =>
+export const constructSignaturePayload = ({
+	botFbid,
+	messageDigest,
+	version = BOT_SIGNATURE_VERSION
+}: ConstructSignaturePayloadOptions): Buffer =>
 	Buffer.concat([Buffer.from(version, 'utf8'), Buffer.from(String(botFbid), 'utf8'), Buffer.from(messageDigest)])
 
 /** Dice si la cadena de certificados (DER) parsea entera. */
@@ -92,8 +94,7 @@ export const isParsableCertificateChain = (chain: unknown): boolean => {
 			new X509Certificate(Buffer.from(entry as Uint8Array))
 		}
 		return true
-	}
-	catch {
+	} catch {
 		return false
 	}
 }
@@ -123,7 +124,13 @@ export interface VerifyBotSignatureOptions {
  * sobre el payload. Devuelve `{ status: 'passed' }` o
  * `{ status: 'failed', reason }`.
  */
-export const verifyBotSignature = ({ botJid, unifiedResponseBytes, proof, at = Date.now(), root = loadBotSignatureRoot() }: VerifyBotSignatureOptions = {}): BotSignatureVerificationResult => {
+export const verifyBotSignature = ({
+	botJid,
+	unifiedResponseBytes,
+	proof,
+	at = Date.now(),
+	root = loadBotSignatureRoot()
+}: VerifyBotSignatureOptions = {}): BotSignatureVerificationResult => {
 	if (!proof) {
 		return failed('no WA_BOT_MSG proof')
 	}
@@ -147,27 +154,32 @@ export const verifyBotSignature = ({ botJid, unifiedResponseBytes, proof, at = D
 	let chain: X509Certificate[]
 	try {
 		chain = proof.certificateChain.map(entry => new X509Certificate(Buffer.from(entry)))
-	}
-	catch (error) {
+	} catch (error) {
 		return failed(`certificate did not parse: ${(error as Error).message}`)
 	}
 
 	const [leaf] = chain
+	if (!leaf) {
+		return failed('empty certificate chain')
+	}
 	if (!validAt(leaf, at)) {
 		return failed('leaf certificate is outside its validity window')
 	}
 
 	const full = [...chain, root]
 	for (let index = 0; index < full.length - 1; index += 1) {
+		const subject = full[index]
 		const issuer = full[index + 1]
+		if (!subject || !issuer) {
+			return failed(`chain broken at position ${index}`)
+		}
 		if (!validAt(issuer, at)) {
 			return failed(`issuer at position ${index + 1} is outside its validity window`)
 		}
 		let ok = false
 		try {
-			ok = full[index].verify(issuer.publicKey)
-		}
-		catch (error) {
+			ok = subject.verify(issuer.publicKey)
+		} catch (error) {
 			return failed(`chain verification threw at position ${index}: ${(error as Error).message}`)
 		}
 		if (!ok) {
@@ -179,8 +191,7 @@ export const verifyBotSignature = ({ botJid, unifiedResponseBytes, proof, at = D
 	let ok = false
 	try {
 		ok = cryptoVerify(null, payload, leaf.publicKey, Buffer.from(proof.signature))
-	}
-	catch (error) {
+	} catch (error) {
 		return failed(`signature verification threw: ${(error as Error).message}`)
 	}
 	return ok ? { status: 'passed' } : failed('signature does not match the unified response bytes')
