@@ -151,7 +151,11 @@ export const AI_RICH_PRIMITIVES_WEB_RENDERED = Object.freeze([
 export const DividerType = Object.freeze({ DOT: 'DOT', HORIZONTAL_LINE: 'HORIZONTAL_LINE' })
 export const ImagineType = Object.freeze({ IMAGE: 'IMAGE', IMAGINE: 'IMAGINE', ANIMATE: 'ANIMATE', MEMU: 'MEMU' })
 export const ImagineStatus = Object.freeze({ GENERATING: 'GENERATING', READY: 'READY', FAILED: 'FAILED' })
-export const ThinkingIcon = Object.freeze({ THINKING: 'THINKING', WEB_SEARCH: 'WEB_SEARCH', META_SEARCH: 'META_SEARCH' })
+export const ThinkingIcon = Object.freeze({
+	THINKING: 'THINKING',
+	WEB_SEARCH: 'WEB_SEARCH',
+	META_SEARCH: 'META_SEARCH'
+})
 export const TaskStatus = Object.freeze({ PENDING: 'PENDING', RUNNING: 'RUNNING', DONE: 'DONE' })
 export const FooterActionType = Object.freeze({
 	OPEN_FULL_VIEW: 'OPEN_FULL_VIEW',
@@ -210,28 +214,39 @@ export const taskSection = ({ taskId, title = '', subtitle = '', status = TaskSt
 	})
 }
 
-export const latexSection = (expression: string, { image, width = 100, height = 100, fontHeight = 83.333333333333, padding = 15 }: any = {}): AIRichSection =>
+export const latexSection = (
+	expression: string,
+	{ image, width = 100, height = 100, fontHeight = 83.333333333333, padding = 15 }: any = {}
+): AIRichSection =>
 	AIRich.newLayout('Single', {
 		latex_expression: expression,
 		...(image
 			? {
-				latex_image: { url: image, width, height },
-				font_height: fontHeight,
-				padding
-			}
+					latex_image: { url: image, width, height },
+					font_height: fontHeight,
+					padding
+				}
 			: {}),
 		__typename: 'GenAILatexUXPrimitive'
 	})
 
-const statusSection = (typename: string) => (title: string, { icon = ThinkingIcon.THINKING, inProgress = true, metaSearchApps = [], thoughtDurationSec }: any = {}): AIRichSection =>
-	AIRich.newLayout('Single', trimEmpty({
-		title,
-		icon,
-		is_in_progress: inProgress,
-		meta_search_apps: metaSearchApps,
-		thought_duration_sec: thoughtDurationSec === undefined ? undefined : Number(thoughtDurationSec),
-		__typename: typename
-	}))
+const statusSection =
+	(typename: string) =>
+	(
+		title: string,
+		{ icon = ThinkingIcon.THINKING, inProgress = true, metaSearchApps = [], thoughtDurationSec }: any = {}
+	): AIRichSection =>
+		AIRich.newLayout(
+			'Single',
+			trimEmpty({
+				title,
+				icon,
+				is_in_progress: inProgress,
+				meta_search_apps: metaSearchApps,
+				thought_duration_sec: thoughtDurationSec === undefined ? undefined : Number(thoughtDurationSec),
+				__typename: typename
+			})
+		)
 
 export const thinkingSection = statusSection('GenAIBotThinkingStatusPrimitive')
 export const progressSection = statusSection('GenAIBotProgressStatusPrimitive')
@@ -241,12 +256,21 @@ export const lockHeight = (height: number): string => {
 	if (!Number.isFinite(px) || px <= 0) {
 		throw new TypeError('height must be a positive number of pixels')
 	}
-	return '<style>html,body{margin:0;padding:0;height:' + px + 'px;max-height:' + px + 'px;overflow:hidden}'
-		+ '#__wrap{height:' + px + 'px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}</style>'
-		+ '<script>document.addEventListener("DOMContentLoaded",function(){'
-		+ 'var w=document.createElement("div");w.id="__wrap";'
-		+ 'while(document.body.firstChild)w.appendChild(document.body.firstChild);'
-		+ 'document.body.appendChild(w)});<' + '/script>'
+	return (
+		'<style>html,body{margin:0;padding:0;height:' +
+		px +
+		'px;max-height:' +
+		px +
+		'px;overflow:hidden}' +
+		'#__wrap{height:' +
+		px +
+		'px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}</style>' +
+		'<script>document.addEventListener("DOMContentLoaded",function(){' +
+		'var w=document.createElement("div");w.id="__wrap";' +
+		'while(document.body.firstChild)w.appendChild(document.body.firstChild);' +
+		'document.body.appendChild(w)});<' +
+		'/script>'
+	)
 }
 
 export const HTML_APP_BRIDGE = 'AndroidBridge'
@@ -264,7 +288,17 @@ export const dataUri = (bytes: Buffer | Uint8Array, mimetype: string): string =>
 
 const MEDIA_TAGS = new Set(['video', 'audio', 'img'])
 
-export const htmlMedia = (bytes: Buffer | Uint8Array, { mimetype, tag = 'video', label = 'Tap untuk memuat media', poster, id = 'm' + randomUUID().slice(0, 8), attributes = '' }: any = {}): string => {
+export const htmlMedia = (
+	bytes: Buffer | Uint8Array,
+	{
+		mimetype,
+		tag = 'video',
+		label = 'Tap untuk memuat media',
+		poster,
+		id = 'm' + randomUUID().slice(0, 8),
+		attributes = ''
+	}: any = {}
+): string => {
 	if (!MEDIA_TAGS.has(tag)) {
 		throw new TypeError('htmlMedia tag must be one of ' + [...MEDIA_TAGS].join(', '))
 	}
@@ -277,17 +311,47 @@ export const htmlMedia = (bytes: Buffer | Uint8Array, { mimetype, tag = 'video',
 	const cover = poster && tag === 'video' ? ' poster="' + String(poster).replace(/"/g, '&quot;') + '"' : ''
 	const json = JSON.stringify(uri).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
 
-	return '<' + tag + ' id="' + id + '"' + controls + cover + (attributes ? ' ' + attributes : '') + '></' + tag + '>'
-		+ '<button id="' + id + '_go" type="button">' + String(label).replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' } as any)[c]) + '</button>'
-		+ '<script>(function(){'
-		+ 'var src=' + json + ',el=document.getElementById(' + JSON.stringify(id) + '),go=document.getElementById(' + JSON.stringify(id + '_go') + ');'
-		+ 'go.addEventListener("click",function(){'
-		+ 'if(el.src)return;el.src=src;go.disabled=true;go.textContent="\\u2713";'
-		+ 'if(el.play)el.play().catch(function(){})});'
-		+ '})();<' + '/script>'
+	return (
+		'<' +
+		tag +
+		' id="' +
+		id +
+		'"' +
+		controls +
+		cover +
+		(attributes ? ' ' + attributes : '') +
+		'></' +
+		tag +
+		'>' +
+		'<button id="' +
+		id +
+		'_go" type="button">' +
+		String(label).replace(/[<>&]/g, c => (({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }) as any)[c]) +
+		'</button>' +
+		'<script>(function(){' +
+		'var src=' +
+		json +
+		',el=document.getElementById(' +
+		JSON.stringify(id) +
+		'),go=document.getElementById(' +
+		JSON.stringify(id + '_go') +
+		');' +
+		'go.addEventListener("click",function(){' +
+		'if(el.src)return;el.src=src;go.disabled=true;go.textContent="\\u2713";' +
+		'if(el.play)el.play().catch(function(){})});' +
+		'})();<' +
+		'/script>'
+	)
 }
 
-export const scrollControls = ({ target = '#__wrap', step = 140, holdMs = 70, size = 36, side = 'right', inset = 6 }: any = {}): string => {
+export const scrollControls = ({
+	target = '#__wrap',
+	step = 140,
+	holdMs = 70,
+	size = 36,
+	side = 'right',
+	inset = 6
+}: any = {}): string => {
 	const px = Number(step)
 	const hold = Number(holdMs)
 	const box = Number(size)
@@ -310,46 +374,71 @@ export const scrollControls = ({ target = '#__wrap', step = 140, holdMs = 70, si
 	if (!Number.isFinite(edge) || edge < 0) {
 		throw new TypeError('scrollControls inset must not be negative')
 	}
-	return '<style>'
-		+ '#__sc{position:fixed;' + side + ':' + edge + 'px;bottom:' + edge + 'px;z-index:2147483647;'
-		+ 'display:none;flex-direction:column;gap:' + Math.round(box / 6) + 'px}'
-		+ '#__sc button{width:' + box + 'px;height:' + box + 'px;padding:0;border:0;'
-		+ 'border-radius:' + Math.round(box / 4) + 'px;background:rgba(0,0,0,.6);color:#fff;'
-		+ 'font:' + Math.round(box / 2) + 'px/1 system-ui;touch-action:none;cursor:pointer;'
-		+ '-webkit-tap-highlight-color:transparent}'
-		+ '#__sc button:disabled{opacity:.3}'
-		+ '</style>'
-		+ '<script>(function(){'
-		+ 'var STEP=' + px + ',HOLD=' + hold + ',SEL=' + JSON.stringify(target) + ';'
-		+ 'var box,up,down,timer=null;'
-		+ 'function pane(){return document.querySelector(SEL)||document.scrollingElement||document.body}'
-		+ 'function room(){var p=pane();return p?p.scrollHeight-p.clientHeight:0}'
-		+ 'function sync(){if(!box)return;var p=pane(),r=room();'
-		+ 'box.style.display=r>4?"flex":"none";if(r<=4)return;'
-		+ 'up.disabled=p.scrollTop<=0;down.disabled=p.scrollTop>=r-1}'
-		+ 'function move(by){var p=pane();if(!p)return;p.scrollTop+=by;sync()}'
-		+ 'function stop(){if(timer!==null){clearInterval(timer);timer=null}}'
-		+ 'function press(e,by){e.preventDefault();e.stopPropagation();stop();move(by);'
-		+ 'timer=setInterval(function(){move(by)},HOLD)}'
-		+ 'function make(label,by){var b=document.createElement("button");b.type="button";'
-		+ 'b.textContent=label;b.setAttribute("aria-label",by<0?"scroll up":"scroll down");'
-		+ 'b.addEventListener("touchstart",function(e){press(e,by)},{passive:false});'
-		+ 'b.addEventListener("touchend",function(e){e.preventDefault();stop()},{passive:false});'
-		+ 'b.addEventListener("touchcancel",stop);'
-		+ 'b.addEventListener("mousedown",function(e){press(e,by)});'
-		+ 'b.addEventListener("mouseup",stop);b.addEventListener("mouseleave",stop);'
-		+ 'b.addEventListener("click",function(e){e.preventDefault();e.stopPropagation()});'
-		+ 'return b}'
-		+ 'function start(){if(box)return;'
-		+ 'box=document.createElement("div");box.id="__sc";'
-		+ 'up=make("\\u25b2",-STEP);down=make("\\u25bc",STEP);'
-		+ 'box.appendChild(up);box.appendChild(down);document.body.appendChild(box);'
-		+ 'var p=pane();if(p&&p.addEventListener)p.addEventListener("scroll",sync,{passive:true});'
-		+ 'if(typeof ResizeObserver==="function"){try{new ResizeObserver(sync).observe(document.body)}catch(e){}}'
-		+ 'addEventListener("load",sync);sync()}'
-		+ 'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();'
-		+ 'window.__scrollControls={by:move,sync:sync};'
-		+ '})();<' + '/script>'
+	return (
+		'<style>' +
+		'#__sc{position:fixed;' +
+		side +
+		':' +
+		edge +
+		'px;bottom:' +
+		edge +
+		'px;z-index:2147483647;' +
+		'display:none;flex-direction:column;gap:' +
+		Math.round(box / 6) +
+		'px}' +
+		'#__sc button{width:' +
+		box +
+		'px;height:' +
+		box +
+		'px;padding:0;border:0;' +
+		'border-radius:' +
+		Math.round(box / 4) +
+		'px;background:rgba(0,0,0,.6);color:#fff;' +
+		'font:' +
+		Math.round(box / 2) +
+		'px/1 system-ui;touch-action:none;cursor:pointer;' +
+		'-webkit-tap-highlight-color:transparent}' +
+		'#__sc button:disabled{opacity:.3}' +
+		'</style>' +
+		'<script>(function(){' +
+		'var STEP=' +
+		px +
+		',HOLD=' +
+		hold +
+		',SEL=' +
+		JSON.stringify(target) +
+		';' +
+		'var box,up,down,timer=null;' +
+		'function pane(){return document.querySelector(SEL)||document.scrollingElement||document.body}' +
+		'function room(){var p=pane();return p?p.scrollHeight-p.clientHeight:0}' +
+		'function sync(){if(!box)return;var p=pane(),r=room();' +
+		'box.style.display=r>4?"flex":"none";if(r<=4)return;' +
+		'up.disabled=p.scrollTop<=0;down.disabled=p.scrollTop>=r-1}' +
+		'function move(by){var p=pane();if(!p)return;p.scrollTop+=by;sync()}' +
+		'function stop(){if(timer!==null){clearInterval(timer);timer=null}}' +
+		'function press(e,by){e.preventDefault();e.stopPropagation();stop();move(by);' +
+		'timer=setInterval(function(){move(by)},HOLD)}' +
+		'function make(label,by){var b=document.createElement("button");b.type="button";' +
+		'b.textContent=label;b.setAttribute("aria-label",by<0?"scroll up":"scroll down");' +
+		'b.addEventListener("touchstart",function(e){press(e,by)},{passive:false});' +
+		'b.addEventListener("touchend",function(e){e.preventDefault();stop()},{passive:false});' +
+		'b.addEventListener("touchcancel",stop);' +
+		'b.addEventListener("mousedown",function(e){press(e,by)});' +
+		'b.addEventListener("mouseup",stop);b.addEventListener("mouseleave",stop);' +
+		'b.addEventListener("click",function(e){e.preventDefault();e.stopPropagation()});' +
+		'return b}' +
+		'function start(){if(box)return;' +
+		'box=document.createElement("div");box.id="__sc";' +
+		'up=make("\\u25b2",-STEP);down=make("\\u25bc",STEP);' +
+		'box.appendChild(up);box.appendChild(down);document.body.appendChild(box);' +
+		'var p=pane();if(p&&p.addEventListener)p.addEventListener("scroll",sync,{passive:true});' +
+		'if(typeof ResizeObserver==="function"){try{new ResizeObserver(sync).observe(document.body)}catch(e){}}' +
+		'addEventListener("load",sync);sync()}' +
+		'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();' +
+		'window.__scrollControls={by:move,sync:sync};' +
+		'})();<' +
+		'/script>'
+	)
 }
 
 export const autoHeight = ({ min = 60, max = 900, settleMs = 120, maxReports = 24 }: any = {}): string => {
@@ -369,29 +458,43 @@ export const autoHeight = ({ min = 60, max = 900, settleMs = 120, maxReports = 2
 	if (!Number.isFinite(cap) || cap < 1) {
 		throw new TypeError('autoHeight maxReports must be at least 1')
 	}
-	return '<style>html,body{margin:0;padding:0}</style>'
-		+ '<script>(function(){'
-		+ 'var LOW=' + low + ',HIGH=' + high + ',WAIT=' + wait + ',CAP=' + cap + ';'
-		+ 'var sent=[],timer=null,stopped=false;'
-		+ 'function measure(){var d=document.documentElement,b=document.body;'
-		+ 'var h=Math.max(d?d.scrollHeight:0,b?b.scrollHeight:0,b?b.offsetHeight:0);'
-		+ 'return Math.min(HIGH,Math.max(LOW,Math.ceil(h)))}'
-		+ 'function report(){if(stopped)return;var h=measure();'
-		+ 'if(sent.length&&sent[sent.length-1]===h)return;'
-		+ 'if(sent.length>=2&&sent[sent.length-2]===h){stopped=true;return}'
-		+ 'sent.push(h);if(sent.length>=CAP)stopped=true;'
-		+ 'try{window.AndroidBridge.updateSize(h)}catch(e){stopped=true}}'
-		+ 'function schedule(){if(stopped)return;'
-		+ 'if(timer!==null)clearTimeout(timer);timer=setTimeout(function(){timer=null;report()},WAIT)}'
-		+ 'function start(){report();'
-		+ 'if(typeof ResizeObserver==="function"&&document.body){'
-		+ 'try{new ResizeObserver(schedule).observe(document.body)}catch(e){}}'
-		+ 'addEventListener("load",schedule)}'
-		+ 'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();'
-		+ '})();<' + '/script>'
+	return (
+		'<style>html,body{margin:0;padding:0}</style>' +
+		'<script>(function(){' +
+		'var LOW=' +
+		low +
+		',HIGH=' +
+		high +
+		',WAIT=' +
+		wait +
+		',CAP=' +
+		cap +
+		';' +
+		'var sent=[],timer=null,stopped=false;' +
+		'function measure(){var d=document.documentElement,b=document.body;' +
+		'var h=Math.max(d?d.scrollHeight:0,b?b.scrollHeight:0,b?b.offsetHeight:0);' +
+		'return Math.min(HIGH,Math.max(LOW,Math.ceil(h)))}' +
+		'function report(){if(stopped)return;var h=measure();' +
+		'if(sent.length&&sent[sent.length-1]===h)return;' +
+		'if(sent.length>=2&&sent[sent.length-2]===h){stopped=true;return}' +
+		'sent.push(h);if(sent.length>=CAP)stopped=true;' +
+		'try{window.AndroidBridge.updateSize(h)}catch(e){stopped=true}}' +
+		'function schedule(){if(stopped)return;' +
+		'if(timer!==null)clearTimeout(timer);timer=setTimeout(function(){timer=null;report()},WAIT)}' +
+		'function start(){report();' +
+		'if(typeof ResizeObserver==="function"&&document.body){' +
+		'try{new ResizeObserver(schedule).observe(document.body)}catch(e){}}' +
+		'addEventListener("load",schedule)}' +
+		'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();' +
+		'})();<' +
+		'/script>'
+	)
 }
 
-export const htmlSection = (html: string, { trustedSources = [], height, typename = AI_RICH_HTML_PRIMITIVE }: any = {}): AIRichSection => {
+export const htmlSection = (
+	html: string,
+	{ trustedSources = [], height, typename = AI_RICH_HTML_PRIMITIVE }: any = {}
+): AIRichSection => {
 	if (typeof html !== 'string' || html.trim() === '') {
 		throw new TypeError('htmlSection requires a non-empty HTML string')
 	}
@@ -408,7 +511,24 @@ export const htmlSection = (html: string, { trustedSources = [], height, typenam
 	})
 }
 
-export const sendHtmlApp = async (sock: SocketClient, jid: string, html: string, { title = '', label, trustedSources, height, autoHeight: auto, scrollButtons, typename, id, bypassDownload = false, guard = 'warn', ...options }: any = {}): Promise<any> => {
+export const sendHtmlApp = async (
+	sock: SocketClient,
+	jid: string,
+	html: string,
+	{
+		title = '',
+		label,
+		trustedSources,
+		height,
+		autoHeight: auto,
+		scrollButtons,
+		typename,
+		id,
+		bypassDownload = false,
+		guard = 'warn',
+		...options
+	}: any = {}
+): Promise<any> => {
 	if (!sock) {
 		throw new TypeError('sendHtmlApp requires a socket as the first argument')
 	}
@@ -459,7 +579,12 @@ export const sendHtmlApp = async (sock: SocketClient, jid: string, html: string,
 
 export const HTML_MIME_TYPE = 'text/html'
 
-export const sendHtmlDocument = async (sock: SocketClient, jid: string, html: string, { fileName = 'app.html', caption, ...options }: any = {}): Promise<any> => {
+export const sendHtmlDocument = async (
+	sock: SocketClient,
+	jid: string,
+	html: string,
+	{ fileName = 'app.html', caption, ...options }: any = {}
+): Promise<any> => {
 	if (!sock) {
 		throw new TypeError('sendHtmlDocument requires a socket as the first argument')
 	}
@@ -482,25 +607,38 @@ export const sendHtmlDocument = async (sock: SocketClient, jid: string, html: st
 	})
 }
 
-const fileArtifact = (typename: string) => (url: string, { title = '', fileExtension = 'html', fileLength = 0, pageCount, previewImage }: any = {}): AIRichSection => {
-	if (typeof url !== 'string' || url.trim() === '') {
-		throw new TypeError('a file section requires a non-empty url')
+const fileArtifact =
+	(typename: string) =>
+	(
+		url: string,
+		{ title = '', fileExtension = 'html', fileLength = 0, pageCount, previewImage }: any = {}
+	): AIRichSection => {
+		if (typeof url !== 'string' || url.trim() === '') {
+			throw new TypeError('a file section requires a non-empty url')
+		}
+		return AIRich.newLayout(
+			'Single',
+			trimEmpty({
+				title: String(title),
+				url,
+				file_extension: String(fileExtension).replace(/^\./, ''),
+				file_length: Number(fileLength) || 0,
+				page_count: pageCount === undefined ? undefined : Number(pageCount) || 0,
+				preview_image: previewImage,
+				__typename: typename
+			})
+		)
 	}
-	return AIRich.newLayout('Single', trimEmpty({
-		title: String(title),
-		url,
-		file_extension: String(fileExtension).replace(/^\./, ''),
-		file_length: Number(fileLength) || 0,
-		page_count: pageCount === undefined ? undefined : Number(pageCount) || 0,
-		preview_image: previewImage,
-		__typename: typename
-	}))
-}
 
 export const fileSection = fileArtifact('GenAIFilePrimitive')
 export const fileLinkSection = fileArtifact('GenAIFileLinkPrimitive')
 
-const b64 = (value: any): string | undefined => (value === undefined || value === null ? undefined : Buffer.isBuffer(value) || value instanceof Uint8Array ? Buffer.from(value).toString('base64') : String(value))
+const b64 = (value: any): string | undefined =>
+	value === undefined || value === null
+		? undefined
+		: Buffer.isBuffer(value) || value instanceof Uint8Array
+			? Buffer.from(value).toString('base64')
+			: String(value)
 
 export const botMediaMetadata = (documentMessage: any): Record<string, any> => {
 	if (!documentMessage) {
@@ -516,7 +654,11 @@ export const botMediaMetadata = (documentMessage: any): Record<string, any> => {
 	})
 }
 
-export const prepareFileArtifact = async (sock: SocketClient, content: string | Buffer | Uint8Array, { mimetype = HTML_MIME_TYPE, fileName = 'app.html', title, id }: any = {}): Promise<any> => {
+export const prepareFileArtifact = async (
+	sock: SocketClient,
+	content: string | Buffer | Uint8Array,
+	{ mimetype = HTML_MIME_TYPE, fileName = 'app.html', title, id }: any = {}
+): Promise<any> => {
 	if (!sock) {
 		throw new TypeError('prepareFileArtifact requires a socket as the first argument')
 	}
@@ -525,10 +667,9 @@ export const prepareFileArtifact = async (sock: SocketClient, content: string | 
 		throw new TypeError('prepareFileArtifact content must be a string or a buffer')
 	}
 
-	const prepared: any = await prepareWAMessageMedia(
-		{ document: Buffer.from(body), mimetype, fileName },
-		{ upload: sock.waUploadToServer } as any
-	)
+	const prepared: any = await prepareWAMessageMedia({ document: Buffer.from(body), mimetype, fileName }, {
+		upload: sock.waUploadToServer
+	} as any)
 	const documentMessage = prepared.documentMessage
 	const media = botMediaMetadata(documentMessage)
 	const mediaId = id ?? randomUUID()
@@ -554,7 +695,12 @@ export const prepareFileArtifact = async (sock: SocketClient, content: string | 
 	}
 }
 
-export const sendHtmlArtifact = async (sock: SocketClient, jid: string, html: string, { fileName = 'app.html', title, label, id, bypassDownload = false, ...options }: any = {}): Promise<any> => {
+export const sendHtmlArtifact = async (
+	sock: SocketClient,
+	jid: string,
+	html: string,
+	{ fileName = 'app.html', title, label, id, bypassDownload = false, ...options }: any = {}
+): Promise<any> => {
 	if (!jid) {
 		throw new TypeError('sendHtmlArtifact requires a target jid')
 	}
@@ -566,11 +712,7 @@ export const sendHtmlArtifact = async (sock: SocketClient, jid: string, html: st
 		rich.setTitle(title)
 	}
 	rich.setBotMetadata({ unifiedResponseMutation: { mediaDetailsMetadataList: [artifact.mediaDetails] } })
-	rich._addContent(
-		artifact.section,
-		label ? { messageType: 2, messageText: String(label) } : undefined,
-		{}
-	)
+	rich._addContent(artifact.section, label ? { messageType: 2, messageText: String(label) } : undefined, {})
 
 	const message = await rich.send(jid, { bypassDownload, ...options })
 	return { message, mediaId: artifact.mediaId }
@@ -694,7 +836,10 @@ export const embeddedTab = ({ id, header, tabHeader, sections = [], typename }: 
 	})
 }
 
-export const embeddedTabbedContent = (tabs: any[], { typename = EMBEDDED_SCREEN_TABBED_TYPENAME }: any = {}): Record<string, any> => {
+export const embeddedTabbedContent = (
+	tabs: any[],
+	{ typename = EMBEDDED_SCREEN_TABBED_TYPENAME }: any = {}
+): Record<string, any> => {
 	if (!Array.isArray(tabs)) {
 		throw new TypeError('embeddedTabbedContent tabs must be an array of tabs')
 	}
@@ -702,17 +847,42 @@ export const embeddedTabbedContent = (tabs: any[], { typename = EMBEDDED_SCREEN_
 }
 
 export const AI_RICH_RESPONSE_KEYS = Object.freeze([
-	'chunk_id', 'surface', 'product', 'thread_type', 'is_forwarded', 'is_optimistic', 'nested_responses'
+	'chunk_id',
+	'surface',
+	'product',
+	'thread_type',
+	'is_forwarded',
+	'is_optimistic',
+	'nested_responses'
 ])
 
-export const embeddedScreen = ({ id, title, content, tabs, tabsTypename, typename, header, body, artifacts, steps, stepEntries, sources, pollId }: any = {}): Record<string, any> => {
+export const embeddedScreen = ({
+	id,
+	title,
+	content,
+	tabs,
+	tabsTypename,
+	typename,
+	header,
+	body,
+	artifacts,
+	steps,
+	stepEntries,
+	sources,
+	pollId
+}: any = {}): Record<string, any> => {
 	if (content !== undefined && !Array.isArray(content)) {
 		throw new TypeError('embeddedScreen content must be an array of sections')
 	}
 	if (tabs !== undefined && !Array.isArray(tabs)) {
 		throw new TypeError('embeddedScreen tabs must be an array of tabs')
 	}
-	for (const [name, value] of [['artifacts', artifacts], ['steps', steps], ['stepEntries', stepEntries], ['sources', sources]] as const) {
+	for (const [name, value] of [
+		['artifacts', artifacts],
+		['steps', steps],
+		['stepEntries', stepEntries],
+		['sources', sources]
+	] as const) {
 		if (value !== undefined && !Array.isArray(value)) {
 			throw new TypeError('embeddedScreen ' + name + ' must be an array')
 		}
@@ -769,7 +939,9 @@ export const readEmbeddedSections = (screen: any): any[] => {
 }
 
 export const footerActionSection = (actionType: string, { buttonText = '', url }: any = {}): AIRichSection => {
-	if (!Object.values(FooterActionType).includes(actionType)) {
+	if (
+		!Object.values(FooterActionType).includes(actionType as (typeof FooterActionType)[keyof typeof FooterActionType])
+	) {
 		throw new TypeError('footerActionSection actionType must be one of ' + Object.values(FooterActionType).join(', '))
 	}
 	return AIRich.newLayout('Single', {
@@ -875,7 +1047,14 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 	}),
 	map: ({ centerLatitude, centerLongitude, latitudeDelta, longitudeDelta, annotations, showInfoList }: any = {}) => ({
 		messageType: AI_RICH_SUBMESSAGE_MAP,
-		mapMetadata: trimEmpty({ centerLatitude, centerLongitude, latitudeDelta, longitudeDelta, annotations, showInfoList })
+		mapMetadata: trimEmpty({
+			centerLatitude,
+			centerLongitude,
+			latitudeDelta,
+			longitudeDelta,
+			annotations,
+			showInfoList
+		})
 	}),
 	latex: ({ text, expressions }: any = {}) => {
 		const list = Array.isArray(expressions) ? expressions : []
@@ -895,7 +1074,9 @@ export const aiRichSubmessage = (kind: string, payload: any = {}): AIRichSubmess
 	const factory = AI_RICH_SUBMESSAGE_FACTORIES[kind]
 
 	if (!factory) {
-		throw new TypeError('unknown AIRich submessage kind "' + kind + '"; expected one of ' + AI_RICH_SUBMESSAGE_KINDS.join(', '))
+		throw new TypeError(
+			'unknown AIRich submessage kind "' + kind + '"; expected one of ' + AI_RICH_SUBMESSAGE_KINDS.join(', ')
+		)
 	}
 
 	return factory(payload)
@@ -931,10 +1112,11 @@ export const AIRichMessage = {
 	map: aiRichMap,
 	latex: aiRichLatex,
 	submessage: aiRichSubmessage,
-	textSection: (text: string): AIRichSection => AIRich.newLayout('Single', {
-		__typename: AIRICH_TYPENAME,
-		messageText: String(text)
-	}),
+	textSection: (text: string): AIRichSection =>
+		AIRich.newLayout('Single', {
+			__typename: AIRICH_TYPENAME,
+			messageText: String(text)
+		})
 	// nativeFlowSection was intentionally omitted: it built a Bloks section
 	// (bloksSection), which is out of scope for this port (see file header).
 }
@@ -951,7 +1133,9 @@ export const sendAIRichMessage = async (
 		throw new TypeError('sendAIRichMessage requires a target jid')
 	}
 	if (nativeFlow !== undefined) {
-		throw new TypeError('sendAIRichMessage nativeFlow is not supported in this port: it needs a Bloks section (bloksSection), which was deliberately omitted')
+		throw new TypeError(
+			'sendAIRichMessage nativeFlow is not supported in this port: it needs a Bloks section (bloksSection), which was deliberately omitted'
+		)
 	}
 
 	const rich = new AIRich(sock)
@@ -1026,8 +1210,7 @@ export const decodeAIRich = (msg: any): any => {
 	if (data) {
 		try {
 			unified = JSON.parse(Buffer.from(data, 'base64').toString('utf-8'))
-		}
-		catch {
+		} catch {
 			unified = null
 		}
 	}
@@ -1045,9 +1228,27 @@ export const decodeAIRich = (msg: any): any => {
 
 	return {
 		responseId: unified?.response_id,
-		layouts: sections.map((section: any) => String(section?.view_model?.__typename ?? '').replace(/^GenAI(.*)LayoutViewModel$/, '$1')),
-		typenames: [...new Set(sections.flatMap((section: any) => readPrimitives(section).map((primitive: any) => primitive?.__typename).filter(Boolean)))],
-		footerTypenames: [...new Set(footerSections.flatMap((section: any) => readPrimitives(section).map((primitive: any) => primitive?.__typename).filter(Boolean)))],
+		layouts: sections.map((section: any) =>
+			String(section?.view_model?.__typename ?? '').replace(/^GenAI(.*)LayoutViewModel$/, '$1')
+		),
+		typenames: [
+			...new Set(
+				sections.flatMap((section: any) =>
+					readPrimitives(section)
+						.map((primitive: any) => primitive?.__typename)
+						.filter(Boolean)
+				)
+			)
+		],
+		footerTypenames: [
+			...new Set(
+				footerSections.flatMap((section: any) =>
+					readPrimitives(section)
+						.map((primitive: any) => primitive?.__typename)
+						.filter(Boolean)
+				)
+			)
+		],
 		allTypenames: collectTypenames(unified),
 		sections,
 		footerSections,
@@ -1094,18 +1295,18 @@ export const readRichMessage = (msg: any): any => {
 		let params = null
 		try {
 			params = button?.buttonParamsJson ? JSON.parse(button.buttonParamsJson) : null
-		}
-		catch {
+		} catch {
 			params = null
 		}
 		return { name: button?.name ?? '', params }
 	})
 
-	const sectionPrimitives = (sections: any[]): any[] => sections.flatMap((section) => {
-		const view = section?.view_model
-		if (Array.isArray(view?.primitives)) return view.primitives
-		return view?.primitive ? [view.primitive] : []
-	})
+	const sectionPrimitives = (sections: any[]): any[] =>
+		sections.flatMap(section => {
+			const view = section?.view_model
+			if (Array.isArray(view?.primitives)) return view.primitives
+			return view?.primitive ? [view.primitive] : []
+		})
 
 	const primitives = sectionPrimitives(rich?.sections ?? [])
 	const embeddedPrimitives = sectionPrimitives(rich?.embeddedSections ?? [])
@@ -1126,13 +1327,15 @@ export const readRichMessage = (msg: any): any => {
 		text: lines.join('\n'),
 		title: raw?.messageContextInfo?.botMetadata?.messageDisclaimerText || interactive?.header?.title || '',
 		buttons,
-		html: [...primitives, ...embeddedPrimitives].filter((p: any) => typeof p?.payload === 'string').map((p: any) => p.payload),
+		html: [...primitives, ...embeddedPrimitives]
+			.filter((p: any) => typeof p?.payload === 'string')
+			.map((p: any) => p.payload),
 		typenames: rich?.typenames ?? [],
 		sections: rich?.sections ?? [],
 		footerSections: rich?.footerSections ?? [],
 		embeddedScreens: rich?.embeddedScreens ?? [],
 		embeddedTabs: rich?.embeddedTabs ?? [],
 		submessages: rich?.submessages ?? [],
-		responseId: rich?.responseId,
+		responseId: rich?.responseId
 	})
 }
