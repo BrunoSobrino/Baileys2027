@@ -115,7 +115,10 @@ export async function getMediaKeys(
 }
 
 /** Extracts video thumb using FFMPEG */
-const extractVideoThumb = async (
+// Port de Elaina (src/Utils/messages-media.js): allí `extractVideoThumb` es
+// exportada; aquí se exporta la versión propia, que escribe la miniatura en
+// `destPath` y resuelve `void` (la de Elaina devuelve el Buffer por pipe).
+export const extractVideoThumb = async (
 	path: string,
 	destPath: string,
 	time: string,
