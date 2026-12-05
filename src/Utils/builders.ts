@@ -823,7 +823,7 @@ export class Interactive extends BaseBuilder {
 		const interactive: Record<string, any> = {
 			...i,
 			body: typeof i.body === 'object' ? i.body : { text: bodyText },
-			footer: typeof i.footer === 'object' ? i.footer : (footerText ? { text: footerText } : undefined),
+			footer: typeof i.footer === 'object' ? i.footer : footerText ? { text: footerText } : undefined,
 			header:
 				typeof i.header === 'object' && !media
 					? {
