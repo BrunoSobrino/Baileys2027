@@ -355,7 +355,7 @@ class NodeWorkerMessagePort {
 	}
 
 	terminate = (): void => {
-		this.#worker.terminate()
+		void this.#worker.terminate()
 	}
 
 	close = (): void => {}
@@ -636,7 +636,7 @@ export class WasmEngine {
 
 		for (const worker of [...this.#runningWorkers, ...this.#unusedWorkers, ...this.#jsWorkers]) {
 			try {
-				worker.terminate()
+				void worker.terminate()
 			} catch {}
 		}
 
@@ -683,7 +683,7 @@ export class WasmEngine {
 					}
 				}
 
-				Promise.race([
+				void Promise.race([
 					this.#voipReadyPromise,
 					new Promise(r => {
 						setTimeout(() => {
@@ -1525,7 +1525,7 @@ export class WasmEngine {
 
 		const importDefaultFn = (dep: string): any => {
 			const v = requireFn(dep)
-			return v && v.__esModule ? v.default : v
+			return v?.__esModule ? v.default : v
 		}
 
 		const importAllFn = (dep: string): any => {
