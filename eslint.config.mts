@@ -22,6 +22,7 @@ export default defineConfig([globalIgnores([
     "**/*.lock",
     "**/.eslintrc.json",
     "src/WABinary/index.ts",
+    "src/assets/wasm/*",
     "**/WAProto",
     "Example/Example.ts",
     "**/docs",
