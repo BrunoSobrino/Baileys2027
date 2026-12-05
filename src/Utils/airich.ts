@@ -73,7 +73,7 @@ import { PassThrough, Readable } from 'node:stream'
 import { generateWAMessageFromContent, prepareWAMessageMedia } from './messages.js'
 import { generateMessageIDV2 } from './generics.js'
 import { isParsableCertificateChain, verifyBotSignature } from './bot-signature.js'
-import type { AnyMessageContent, MessageGenerationOptions } from '../Types'
+import type { MessageGenerationOptions, WAMessageContent } from '../Types'
 
 // verifyBotSignature is not used by AIRich itself; it is re-exported here
 // so consumers of this module (and ./metaai.ts) have a single entry point
@@ -1938,7 +1938,7 @@ export class AIRich extends AIRichBaseBuilder {
 					},
 					forwardWrapper
 				)
-			} as AnyMessageContent,
+			} as WAMessageContent,
 			{ messageId: messageId || generateMessageIDV2(), ...options } as MessageGenerationOptions
 		)
 
