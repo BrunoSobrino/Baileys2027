@@ -31,7 +31,7 @@
  * src/Utils/airich.ts
  *
  * TypeScript port of the AIRich part of Elaina's MessageBuilder (v4.7):
- * `src/MessageBuilder/index.js` (only BaseBuilder, AIRich, Toolkit, the
+ * `src/MessageBuilder/index.js` (only AIRichBaseBuilder, AIRich, Toolkit, the
  * AIRich errors, extractIE and waitAllPromises). The AIRich/HTML-app part
  * of `src/MessageBuilder/extras.js` lives in ./airich-sections.ts.
  *
@@ -70,11 +70,10 @@ import * as crypto from 'node:crypto'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { PassThrough, Readable } from 'node:stream'
-import { generateWAMessageFromContent, prepareWAMessageMedia, extractMessageContent } from './messages.js'
+import { generateWAMessageFromContent, prepareWAMessageMedia } from './messages.js'
 import { generateMessageIDV2 } from './generics.js'
 import { isParsableCertificateChain, verifyBotSignature } from './bot-signature.js'
-import { checkHtmlApp } from './html-app.js'
-import type { AnyMessageContent, MessageGenerationOptions, WAMessage } from '../Types'
+import type { AnyMessageContent, MessageGenerationOptions } from '../Types'
 
 // verifyBotSignature is not used by AIRich itself; it is re-exported here
 // so consumers of this module (and ./metaai.ts) have a single entry point
@@ -732,7 +731,7 @@ export class Toolkit {
 	}
 }
 
-export class BaseBuilder {
+export class AIRichBaseBuilder {
 	protected _title: string = ''
 	protected _subtitle: string = ''
 	protected _body: string = ''
@@ -800,7 +799,7 @@ export interface AIRichNode {
 	submessage: AIRichSubmessage | null
 }
 
-export class AIRich extends BaseBuilder {
+export class AIRich extends AIRichBaseBuilder {
 	#client: SocketClient
 	private _nodes: AIRichNode[] = []
 	private _idIndex: Map<string, AIRichNode> = new Map()
