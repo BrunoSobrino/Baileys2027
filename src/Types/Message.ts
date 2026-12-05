@@ -42,7 +42,7 @@ export type WAMediaPayloadURL = { url: URL | string }
 export type WAMediaPayloadStream = { stream: Readable }
 export type WAMediaUpload = Buffer | WAMediaPayloadStream | WAMediaPayloadURL
 /** Set of message types that are supported by the library */
-export type MessageType = keyof proto.Message
+export type MessageType = Exclude<keyof proto.Message, `_${string}`>
 
 export enum WAMessageAddressingMode {
 	PN = 'pn',
