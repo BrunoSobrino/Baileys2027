@@ -145,12 +145,15 @@ export interface ExtractIEResult {
 	inline_entities: any[]
 }
 
-export function extractIE(text: string, { extract = true, hyperlink = true, citation = true, latex = true, deeplink = true }: ExtractIEOptions = {}): ExtractIEResult {
+export function extractIE(
+	text: string,
+	{ extract = true, hyperlink = true, citation = true, latex = true, deeplink = true }: ExtractIEOptions = {}
+): ExtractIEResult {
 	if (!extract) {
 		return {
 			text,
 			ie: [],
-			inline_entities: [],
+			inline_entities: []
 		}
 	}
 
@@ -162,8 +165,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 					display_name: ie.text,
 					is_trusted: ie.is_trusted,
 					url: ie.url,
-					__typename: 'GenAIInlineLinkItem',
-				},
+					__typename: 'GenAIInlineLinkItem'
+				}
 			}
 		}
 
@@ -173,8 +176,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 				metadata: {
 					deeplink_url: ie.url,
 					text: ie.text,
-					__typename: 'GenAIDeeplinkItem',
-				},
+					__typename: 'GenAIDeeplinkItem'
+				}
 			}
 		}
 
@@ -187,8 +190,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 					reference_title: ie.url,
 					reference_display_name: ie.url,
 					sources: [],
-					__typename: 'GenAISearchCitationItem',
-				},
+					__typename: 'GenAISearchCitationItem'
+				}
 			}
 		}
 
@@ -200,12 +203,12 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 					latex_image: {
 						url: ie.url,
 						width: Number(ie.width) || 100,
-						height: Number(ie.height) || 100,
+						height: Number(ie.height) || 100
 					},
 					font_height: Number(ie.font_height) || 83.333333333333,
 					padding: Number(ie.padding) || 15,
-					__typename: 'GenAILatexItem',
-				},
+					__typename: 'GenAILatexItem'
+				}
 			}
 		}
 	}
@@ -266,8 +269,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 						width,
 						height,
 						font_height,
-						padding,
-					},
+						padding
+					}
 				}
 			} else if (raw) {
 				const isDeeplink = url.startsWith('>')
@@ -287,8 +290,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 						ie: {
 							key,
 							text: raw,
-							url,
-						},
+							url
+						}
 					}
 				} else {
 					const trusted = !url.startsWith('!')
@@ -306,8 +309,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 							key,
 							text: raw,
 							url,
-							is_trusted: trusted,
-						},
+							is_trusted: trusted
+						}
 					}
 				}
 			} else {
@@ -322,8 +325,8 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 						reference_id: citation_index++,
 						key,
 						text: '',
-						url,
-					},
+						url
+					}
 				}
 			}
 
@@ -347,7 +350,7 @@ export function extractIE(text: string, { extract = true, hyperlink = true, cita
 	return {
 		text: result,
 		ie,
-		inline_entities,
+		inline_entities
 	}
 }
 
@@ -380,7 +383,11 @@ export class AIRichError extends Error {
 
 export class ItemNotFoundError extends AIRichError {
 	constructor(id: string, availableIds: string[] = []) {
-		super(`Item id "${id}" not found${availableIds.length ? ` (available: ${availableIds.join(', ')})` : ' (no items have an id yet)'}`, 'ITEM_NOT_FOUND', { id, availableIds })
+		super(
+			`Item id "${id}" not found${availableIds.length ? ` (available: ${availableIds.join(', ')})` : ' (no items have an id yet)'}`,
+			'ITEM_NOT_FOUND',
+			{ id, availableIds }
+		)
 		this.name = 'ItemNotFoundError'
 	}
 }
@@ -413,6 +420,7 @@ export class ContentValidationError extends AIRichError {
 // instead of silently producing empty output.
 async function loadSharp(): Promise<any | null> {
 	try {
+		//@ts-ignore - optional dependency, may not be installed
 		const mod: any = await import('sharp')
 		return mod?.default ?? mod
 	} catch {
@@ -422,6 +430,7 @@ async function loadSharp(): Promise<any | null> {
 
 async function loadFfmpeg(): Promise<any | null> {
 	try {
+		//@ts-ignore - optional dependency, may not be installed
 		const mod: any = await import('fluent-ffmpeg')
 		return mod?.default ?? mod
 	} catch {
@@ -432,24 +441,32 @@ async function loadFfmpeg(): Promise<any | null> {
 export class Toolkit {
 	constructor() {}
 
-	static extractIE(text: string, { extract = true, hyperlink = true, citation = true, latex = true, deeplink = true }: ExtractIEOptions = {}): ExtractIEResult {
+	static extractIE(
+		text: string,
+		{ extract = true, hyperlink = true, citation = true, latex = true, deeplink = true }: ExtractIEOptions = {}
+	): ExtractIEResult {
 		return extractIE(text, { extract, hyperlink, citation, latex, deeplink })
 	}
 
 	static async resize(buffer: Buffer, x: number, y: number, fit: string = 'cover'): Promise<Buffer> {
 		if (!Buffer.isBuffer(buffer) || !buffer.length) {
-			throw new Error('resize needs image bytes, got ' + (Buffer.isBuffer(buffer) ? 'an empty buffer' : typeof buffer)
-				+ ': the source could not be read, check the url or file path')
+			throw new Error(
+				'resize needs image bytes, got ' +
+					(Buffer.isBuffer(buffer) ? 'an empty buffer' : typeof buffer) +
+					': the source could not be read, check the url or file path'
+			)
 		}
 		const sharp = await loadSharp()
 		if (!sharp) {
-			throw new Error('Toolkit.resize needs the optional "sharp" package, which is not installed; install sharp or avoid resize')
+			throw new Error(
+				'Toolkit.resize needs the optional "sharp" package, which is not installed; install sharp or avoid resize'
+			)
 		}
 		return await sharp(buffer)
 			.resize(x, y, {
 				fit,
 				position: 'center',
-				background: { r: 0, g: 0, b: 0, alpha: 0 },
+				background: { r: 0, g: 0, b: 0, alpha: 0 }
 			})
 			.png()
 			.toBuffer()
@@ -479,32 +496,37 @@ export class Toolkit {
 
 		const media: any = await prepareWAMessageMedia(
 			{
-				[mediaType]: Buffer.isBuffer(path) ? path : { url: path },
+				[mediaType]: Buffer.isBuffer(path) ? path : { url: path }
 			} as any,
 			{
 				upload: _client.waUploadToServer,
-				jid: '@newsletter',
+				jid: '@newsletter'
 			} as any
 		)
 
-		return Object.values(media)[0]?.url
+		return (Object.values(media)[0] as { url?: string })?.url
 	}
 
-	static async resolveMedia(_client: SocketClient, media: any, mediaType: string = 'image', { resolveUrl = false, resolveWAUrl = false, result = 'url', resize = false, width = 300, height = 300 }: any = {}): Promise<any> {
+	static async resolveMedia(
+		_client: SocketClient,
+		media: any,
+		mediaType: string = 'image',
+		{ resolveUrl = false, resolveWAUrl = false, result = 'url', resize = false, width = 300, height = 300 }: any = {}
+	): Promise<any> {
 		const isUrl = (str: any): boolean => /^https?:\/\/.+/i.test(str)
 
 		const isWAUrl = (str: any): boolean => /^https?:\/\/[^/]*\.whatsapp\.net\//i.test(str)
 
 		if (Array.isArray(media)) {
 			return Promise.all(
-				media.map((item) =>
+				media.map(item =>
 					Toolkit.resolveMedia(_client, item, mediaType, {
 						resolveUrl,
 						resolveWAUrl,
 						result,
 						resize,
 						width,
-						height,
+						height
 					})
 				)
 			)
@@ -636,7 +658,10 @@ export class Toolkit {
 		}
 	}
 
-	static getMp4Preview(videoBuffer: Buffer, { time, result = 'buffer', resize = true, width = 300, height = 300, silent = true }: any = {}): Promise<any> {
+	static getMp4Preview(
+		videoBuffer: Buffer,
+		{ time, result = 'buffer', resize = true, width = 300, height = 300, silent = true }: any = {}
+	): Promise<any> {
 		return new Promise((resolve, reject) => {
 			const fail = (err: any): any => {
 				if (silent) {
@@ -657,11 +682,11 @@ export class Toolkit {
 				const outputStream = new PassThrough()
 				const chunks: any[] = []
 
-				outputStream.on('data', (chunk) => chunks.push(chunk))
+				outputStream.on('data', chunk => chunks.push(chunk))
 
 				outputStream.on('end', async () => {
 					try {
-						let output = Buffer.concat(chunks)
+						let output: Buffer = Buffer.concat(chunks)
 
 						if (!output.length) {
 							return fail(new Error('Output kosong — cek format atau timestamp video'))
@@ -681,15 +706,21 @@ export class Toolkit {
 
 				time = time ?? Math.min(Toolkit.getMp4Duration(videoBuffer) * 0.2, 10)
 
-				loadFfmpeg().then((ffmpeg) => {
-					if (!ffmpeg) {
-						return fail(new Error('Toolkit.getMp4Preview needs the optional "fluent-ffmpeg" package (and an ffmpeg binary), which is not installed'))
-					}
-					ffmpeg(inputStream)
-						.outputOptions([`-ss ${time}`, '-vframes 1', '-vcodec png', '-f image2pipe'])
-						.on('error', (err: any) => fail(new Error(`ffmpeg error: ${err.message}`)))
-						.pipe(outputStream, { end: true })
-				}).catch(fail)
+				loadFfmpeg()
+					.then(ffmpeg => {
+						if (!ffmpeg) {
+							return fail(
+								new Error(
+									'Toolkit.getMp4Preview needs the optional "fluent-ffmpeg" package (and an ffmpeg binary), which is not installed'
+								)
+							)
+						}
+						ffmpeg(inputStream)
+							.outputOptions([`-ss ${time}`, '-vframes 1', '-vcodec png', '-f image2pipe'])
+							.on('error', (err: any) => fail(new Error(`ffmpeg error: ${err.message}`)))
+							.pipe(outputStream, { end: true })
+					})
+					.catch(fail)
 			} catch (err) {
 				return fail(err)
 			}
@@ -697,7 +728,7 @@ export class Toolkit {
 	}
 
 	static stringifyEscaped(obj: any): string {
-		return JSON.stringify(obj).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+		return JSON.stringify(obj).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
 	}
 }
 
@@ -785,7 +816,10 @@ export class AIRich extends BaseBuilder {
 	private _signedUnifiedResponse: Buffer | null = null
 	private _signedVerificationMetadata: any = null
 
-	constructor(client: SocketClient, { dynamic = true, unsupportedTypeAlert = true }: { dynamic?: boolean; unsupportedTypeAlert?: boolean } = {}) {
+	constructor(
+		client: SocketClient,
+		{ dynamic = true, unsupportedTypeAlert = true }: { dynamic?: boolean; unsupportedTypeAlert?: boolean } = {}
+	) {
 		if (!client) {
 			throw new Error('Socket is required')
 		}
@@ -876,16 +910,19 @@ export class AIRich extends BaseBuilder {
 
 		this._contextInfo = clone(richResponseMessage?.contextInfo ?? {})
 
-		const loadedSubmessages = Array.isArray(richResponseMessage?.submessages) ? clone(richResponseMessage.submessages) : []
+		const loadedSubmessages = Array.isArray(richResponseMessage?.submessages)
+			? clone(richResponseMessage.submessages)
+			: []
 
 		let loadedSections: any[] = []
 
 		const unifiedData = richResponseMessage?.unifiedResponse?.data
 
 		if (unifiedData) {
-			const rawUnified = Buffer.isBuffer(unifiedData) || unifiedData instanceof Uint8Array
-				? Buffer.from(unifiedData)
-				: Buffer.from(String(unifiedData), 'base64')
+			const rawUnified =
+				Buffer.isBuffer(unifiedData) || unifiedData instanceof Uint8Array
+					? Buffer.from(unifiedData)
+					: Buffer.from(String(unifiedData), 'base64')
 
 			const incomingProofs = botMetadata?.verificationMetadata?.proofs ?? []
 			const carriesRealChain = incomingProofs.some((proof: any) => isParsableCertificateChain(proof?.certificateChain))
@@ -913,7 +950,7 @@ export class AIRich extends BaseBuilder {
 			this._nodes.push({
 				id: null,
 				section: loadedSections[i] ?? null,
-				submessage: loadedSubmessages[i] ?? null,
+				submessage: loadedSubmessages[i] ?? null
 			})
 		}
 
@@ -972,14 +1009,17 @@ export class AIRich extends BaseBuilder {
 		if (this._unsupportedTypeAlert) {
 			return {
 				messageType: 2,
-				messageText: `[ UNSUPPORTED_TYPE - ${type}]`,
+				messageText: `[ UNSUPPORTED_TYPE - ${type}]`
 			}
 		}
 
 		return undefined
 	}
 
-	addText(text: string, { hyperlink = true, citation = true, latex = true, deeplink = true, id, replace, insertAt }: any = {}): this {
+	addText(
+		text: string,
+		{ hyperlink = true, citation = true, latex = true, deeplink = true, id, replace, insertAt }: any = {}
+	): this {
 		if (typeof text !== 'string') {
 			throw new TypeError('Text must be a string')
 		}
@@ -988,26 +1028,26 @@ export class AIRich extends BaseBuilder {
 			hyperlink,
 			citation,
 			latex,
-			deeplink,
+			deeplink
 		})
 
 		const section = AIRich.newLayout('Single', {
 			text: extractedText,
 			...(inline_entities.length && { inline_entities }),
-			__typename: 'GenAIMarkdownTextUXPrimitive',
+			__typename: 'GenAIMarkdownTextUXPrimitive'
 		})
 
 		const submessages = [
 			{
 				messageType: 2,
-				messageText: text,
-			},
+				messageText: text
+			}
 		].filter(Boolean)
 
 		return this._addContent(section, submessages, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1018,20 +1058,20 @@ export class AIRich extends BaseBuilder {
 
 		const section = AIRich.newLayout('Single', {
 			text,
-			__typename: 'FOATextPrimitive',
+			__typename: 'FOATextPrimitive'
 		})
 
 		const submessages = [
 			{
 				messageType: 2,
-				messageText: text,
-			},
+				messageText: text
+			}
 		]
 
 		return this._addContent(section, submessages, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1045,7 +1085,7 @@ export class AIRich extends BaseBuilder {
 		const section = AIRich.newLayout('Single', {
 			language,
 			code_blocks: meta.unified_codeBlock,
-			__typename: 'GenAICodeUXPrimitive',
+			__typename: 'GenAICodeUXPrimitive'
 		})
 
 		const submessages = [
@@ -1053,19 +1093,22 @@ export class AIRich extends BaseBuilder {
 				messageType: 5,
 				codeMetadata: {
 					codeLanguage: language,
-					codeBlocks: meta.codeBlock,
-				},
-			},
+					codeBlocks: meta.codeBlock
+				}
+			}
 		]
 
 		return this._addContent(section, submessages, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
-	addTable(table: string[][], { hyperlink = true, citation = true, latex = true, deeplink = true, id, replace, insertAt }: any = {}): this {
+	addTable(
+		table: string[][],
+		{ hyperlink = true, citation = true, latex = true, deeplink = true, id, replace, insertAt }: any = {}
+	): this {
 		if (!Array.isArray(table)) {
 			throw new TypeError('Table must be an array')
 		}
@@ -1074,12 +1117,12 @@ export class AIRich extends BaseBuilder {
 			hyperlink,
 			citation,
 			latex,
-			deeplink,
+			deeplink
 		})
 
 		const section = AIRich.newLayout('Single', {
 			rows: meta.unified_rows,
-			__typename: 'GenATableUXPrimitive',
+			__typename: 'GenATableUXPrimitive'
 		})
 
 		const submessages = [
@@ -1087,15 +1130,15 @@ export class AIRich extends BaseBuilder {
 				messageType: 4,
 				tableMetadata: {
 					title: meta.title,
-					rows: meta.rows,
-				},
-			},
+					rows: meta.rows
+				}
+			}
 		]
 
 		return this._addContent(section, submessages, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1113,8 +1156,8 @@ export class AIRich extends BaseBuilder {
 			staticMapDarkUrl,
 			id,
 			replace,
-			insertAt,
-		}: any = {},
+			insertAt
+		}: any = {}
 	): this {
 		if (!Array.isArray(places) || !places.length) {
 			throw new TypeError('addMap needs at least one place with a latitude and a longitude')
@@ -1140,15 +1183,15 @@ export class AIRich extends BaseBuilder {
 					latitudeDelta: Number(latitudeDelta),
 					longitudeDelta: Number(longitudeDelta),
 					showInfoList,
-					annotations: points.map((point) => ({
+					annotations: points.map(point => ({
 						annotationNumber: point.annotationNumber,
 						latitude: point.latitude,
 						longitude: point.longitude,
 						title: point.title ?? point.name ?? '',
-						body: point.body ?? point.description ?? point.address ?? '',
-					})),
-				},
-			},
+						body: point.body ?? point.description ?? point.address ?? ''
+					}))
+				}
+			}
 		]
 
 		const section = AIRich.newLayout('Single', {
@@ -1158,12 +1201,12 @@ export class AIRich extends BaseBuilder {
 						static_map: {
 							default_url: staticMapUrl,
 							dark_theme_url: staticMapDarkUrl ?? staticMapUrl,
-							__typename: 'GenAIMapItemStaticMap',
-						},
+							__typename: 'GenAIMapItemStaticMap'
+						}
 					}
 				: {}),
 			...(motivation ? { motivation } : {}),
-			items: points.map((point) => ({
+			items: points.map(point => ({
 				id: String(point.id ?? point.annotationNumber),
 				name: point.title ?? point.name ?? '',
 				description: point.body ?? point.description ?? '',
@@ -1172,17 +1215,17 @@ export class AIRich extends BaseBuilder {
 				address: {
 					latitude: point.latitude,
 					longitude: point.longitude,
-					...(point.address ? { street_address: point.address } : {}),
+					...(point.address ? { street_address: point.address } : {})
 				},
-				__typename: 'GenAIPlaceDetailsItem',
+				__typename: 'GenAIPlaceDetailsItem'
 			})),
-			__typename: 'GenAIMapPrimitive',
+			__typename: 'GenAIMapPrimitive'
 		})
 
 		return this._addContent(section, submessages, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1191,11 +1234,11 @@ export class AIRich extends BaseBuilder {
 			throw new TypeError('Sources must be an array of strings, arrays, or objects')
 		}
 
-		const isStringArray = sources.every((item) => typeof item === 'string')
+		const isStringArray = sources.every(item => typeof item === 'string')
 
-		const isArrayFormat = sources.every((item) => Array.isArray(item) && item.every((value) => typeof value === 'string'))
+		const isArrayFormat = sources.every(item => Array.isArray(item) && item.every(value => typeof value === 'string'))
 
-		const isObjectFormat = sources.every((item) => item && typeof item === 'object' && !Array.isArray(item))
+		const isObjectFormat = sources.every(item => item && typeof item === 'object' && !Array.isArray(item))
 
 		if (!isStringArray && !isArrayFormat && !isObjectFormat) {
 			throw new TypeError('Sources must be a string array, array of string arrays, or array of objects')
@@ -1205,7 +1248,7 @@ export class AIRich extends BaseBuilder {
 			sources = [sources]
 		}
 
-		const normalizedSources = sources.map((source) => {
+		const normalizedSources = sources.map(source => {
 			if (Array.isArray(source)) {
 				const [icon, url, title, subtitle] = source
 
@@ -1213,7 +1256,7 @@ export class AIRich extends BaseBuilder {
 					icon,
 					url,
 					title,
-					subtitle,
+					subtitle
 				}
 			}
 
@@ -1221,7 +1264,7 @@ export class AIRich extends BaseBuilder {
 				icon: source.favicon ?? source.icon ?? '',
 				url: source.url ?? '',
 				title: source.title ?? '',
-				subtitle: source.subtitle ?? '',
+				subtitle: source.subtitle ?? ''
 			}
 		})
 
@@ -1234,21 +1277,21 @@ export class AIRich extends BaseBuilder {
 				url: Toolkit.resolveMedia(this.#client, icon, 'image'),
 				mime_type: 'image/jpeg',
 				width: 16,
-				height: 16,
-			},
+				height: 16
+			}
 		}))
 
 		const submessage = this.createAlert('GenAISearchResultPrimitive')
 
 		const section = AIRich.newLayout('Single', {
 			sources: source,
-			__typename: 'GenAISearchResultPrimitive',
+			__typename: 'GenAISearchResultPrimitive'
 		})
 
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1256,7 +1299,8 @@ export class AIRich extends BaseBuilder {
 		if (
 			!(
 				(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
-				(Array.isArray(reelsItems) && reelsItems.every((item) => item && typeof item === 'object' && !Array.isArray(item)))
+				(Array.isArray(reelsItems) &&
+					reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
 			)
 		) {
 			throw new TypeError('Reels items must be an object or an array of objects')
@@ -1264,15 +1308,19 @@ export class AIRich extends BaseBuilder {
 
 		const items = Array.isArray(reelsItems) ? reelsItems : [reelsItems]
 
-		const reels = items.map((item) => ({
+		const reels = items.map(item => ({
 			...item,
-			_avatar: Toolkit.resolveMedia(this.#client, item.profileIconUrl ?? item.profile_url ?? item.profile ?? '', 'image'),
-			_thumbnail: Toolkit.resolveMedia(this.#client, item.thumbnailUrl ?? item.thumbnail ?? '', 'image'),
+			_avatar: Toolkit.resolveMedia(
+				this.#client,
+				item.profileIconUrl ?? item.profile_url ?? item.profile ?? '',
+				'image'
+			),
+			_thumbnail: Toolkit.resolveMedia(this.#client, item.thumbnailUrl ?? item.thumbnail ?? '', 'image')
 		}))
 
 		const section = AIRich.newLayout(
 			'HScroll',
-			reels.map((item) => ({
+			reels.map(item => ({
 				reels_url: item.videoUrl ?? item.url ?? '',
 				thumbnail_url: item._thumbnail,
 				creator: item.username ?? item.title ?? '',
@@ -1283,7 +1331,7 @@ export class AIRich extends BaseBuilder {
 				view_count: item.view_count ?? item.view ?? 0,
 				reel_source: item.reel_source ?? item.source ?? 'IG',
 				is_verified: !!(item.is_verified || item.verified),
-				__typename: 'GenAIReelPrimitive',
+				__typename: 'GenAIReelPrimitive'
 			}))
 		)
 
@@ -1292,38 +1340,47 @@ export class AIRich extends BaseBuilder {
 				messageType: 9,
 				contentItemsMetadata: {
 					contentType: 1,
-					itemsMetadata: reels.map((item) => ({
+					itemsMetadata: reels.map(item => ({
 						reelItem: {
 							title: item.username ?? '',
 							profileIconUrl: item._avatar,
 							thumbnailUrl: item._thumbnail,
-							videoUrl: item.videoUrl ?? item.url ?? '',
-						},
-					})),
-				},
-			},
+							videoUrl: item.videoUrl ?? item.url ?? ''
+						}
+					}))
+				}
+			}
 		]
 
 		return this._addContent(section, submessages, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
-	addImage(imageUrl: any, { width, height, status = 'READY', update_text, resolveUrl = false, id, replace, insertAt }: any = {}): this {
-		if (!(typeof imageUrl === 'string' || Buffer.isBuffer(imageUrl) || (Array.isArray(imageUrl) && imageUrl.every((v) => typeof v === 'string' || Buffer.isBuffer(v))))) {
+	addImage(
+		imageUrl: any,
+		{ width, height, status = 'READY', update_text, resolveUrl = false, id, replace, insertAt }: any = {}
+	): this {
+		if (
+			!(
+				typeof imageUrl === 'string' ||
+				Buffer.isBuffer(imageUrl) ||
+				(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
+			)
+		) {
 			throw new TypeError('imageUrl must be string | buffer | array of string/buffer')
 		}
 
 		const list = Array.isArray(imageUrl)
-			? imageUrl.map((v) => {
+			? imageUrl.map(v => {
 					const url = Toolkit.resolveMedia(this.#client, v, 'image', { resolveUrl })
 
 					return {
 						imagePreviewUrl: url,
 						imageHighResUrl: url,
-						sourceUrl: url,
+						sourceUrl: url
 					}
 				})
 			: (() => {
@@ -1333,8 +1390,8 @@ export class AIRich extends BaseBuilder {
 						{
 							imagePreviewUrl: url,
 							imageHighResUrl: url,
-							sourceUrl: url,
-						},
+							sourceUrl: url
+						}
 					]
 				})()
 
@@ -1344,14 +1401,14 @@ export class AIRich extends BaseBuilder {
 					url: imagePreviewUrl,
 					mime_type: 'image/png',
 					width,
-					height,
+					height
 				},
 				imagine_type: 'IMAGE',
 				status: {
 					status,
-					update_text,
+					update_text
 				},
-				__typename: 'GenAIImaginePrimitive',
+				__typename: 'GenAIImaginePrimitive'
 			})
 		)
 
@@ -1359,10 +1416,10 @@ export class AIRich extends BaseBuilder {
 			messageType: 1,
 			gridImageMetadata: {
 				gridImageUrl: {
-					imagePreviewUrl: list[0]?.imagePreviewUrl,
+					imagePreviewUrl: list[0]?.imagePreviewUrl
 				},
-				imageUrls: list,
-			},
+				imageUrls: list
+			}
 		}
 
 		if (id && sections.length !== 1) {
@@ -1372,7 +1429,7 @@ export class AIRich extends BaseBuilder {
 		return this._addContent(sections, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1383,7 +1440,7 @@ export class AIRich extends BaseBuilder {
 			typeof videoUrl === 'string' ||
 			Buffer.isBuffer(videoUrl) ||
 			isObjectVideo(videoUrl) ||
-			(Array.isArray(videoUrl) && videoUrl.every((v) => typeof v === 'string' || Buffer.isBuffer(v) || isObjectVideo(v)))
+			(Array.isArray(videoUrl) && videoUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v) || isObjectVideo(v)))
 
 		if (!isValidPrimitive) {
 			throw new TypeError('videoUrl must be string | buffer | object | array')
@@ -1399,22 +1456,23 @@ export class AIRich extends BaseBuilder {
 		for (const item of items) {
 			const isObject = isObjectVideo(item)
 
-			const url = isObject ? Toolkit.resolveMedia(this.#client, item.url ?? '', 'video') : Toolkit.resolveMedia(this.#client, item, 'video')
+			const url = isObject
+				? Toolkit.resolveMedia(this.#client, item.url ?? '', 'video')
+				: Toolkit.resolveMedia(this.#client, item, 'video')
 
-			const bufferPromise = autoFill ? Promise.resolve(url).then((u) => Toolkit.fetchBuffer(u)) : null
+			const bufferPromise = autoFill ? Promise.resolve(url).then(u => Toolkit.fetchBuffer(u)) : null
 
-			const file_length = isObject && item.file_length != null ? item.file_length : autoFill ? bufferPromise.then((b) => b?.length ?? 0) : 0
+			const file_length =
+				isObject && item.file_length != null ? item.file_length : (bufferPromise?.then(b => b?.length ?? 0) ?? 0)
 
 			const duration =
 				isObject && item.duration != null
 					? item.duration
-					: autoFill
-						? bufferPromise.then((b) =>
-								Toolkit.getMp4Duration(b, {
-									silent: true,
-								})
-							)
-						: 0
+					: (bufferPromise?.then(b =>
+							Toolkit.getMp4Duration(b, {
+								silent: true
+							})
+						) ?? 0)
 
 			const thumbnail =
 				isObject && item.thumbnail
@@ -1422,13 +1480,13 @@ export class AIRich extends BaseBuilder {
 							result: 'base64',
 							resize: true,
 							width: 300,
-							height: 300,
+							height: 300
 						})
 					: autoFill
-						? bufferPromise?.then((b) =>
+						? bufferPromise?.then(b =>
 								Toolkit.getMp4Preview(b, {
 									time: 0,
-									result: 'base64',
+									result: 'base64'
 								})
 							)
 						: null
@@ -1439,17 +1497,18 @@ export class AIRich extends BaseBuilder {
 						url,
 						mime_type: isObject ? (item.mime_type ?? 'video/mp4') : 'video/mp4',
 						file_length,
-						duration,
+						duration
 					},
 					imagine_type: 'ANIMATE',
 					status: {
 						status,
-						estimated_completion_time: estimatedTime != null ? Math.floor((Date.now() + estimatedTime) / 1000) : undefined,
+						estimated_completion_time:
+							estimatedTime != null ? Math.floor((Date.now() + estimatedTime) / 1000) : undefined
 					},
 					thumbnail: {
-						raw_media: thumbnail,
+						raw_media: thumbnail
 					},
-					__typename: 'GenAIImaginePrimitive',
+					__typename: 'GenAIImaginePrimitive'
 				})
 			)
 		}
@@ -1465,57 +1524,74 @@ export class AIRich extends BaseBuilder {
 		return this._addContent(sections, submessages[0], {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
 	addProduct(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (!((data && typeof data === 'object' && !Array.isArray(data)) || (Array.isArray(data) && data.every((item) => item && typeof item === 'object' && !Array.isArray(item))))) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Product items must be an object or an array of objects')
 		}
 
 		const items = Array.isArray(data) ? data : [data]
 
-		const product = items.map((item) => ({
+		const product = items.map(item => ({
 			title: item.title,
 			brand: item.brand,
 			price: item.price,
 			sale_price: item.sale_price,
 			product_url: item.product_url ?? item.url,
 			image: {
-				url: Toolkit.resolveMedia(this.#client, item.image_url ?? item.image, 'image'),
+				url: Toolkit.resolveMedia(this.#client, item.image_url ?? item.image, 'image')
 			},
 			additional_images: [
 				{
-					url: Toolkit.resolveMedia(this.#client, item.icon_url ?? item.icon, 'image'),
-				},
+					url: Toolkit.resolveMedia(this.#client, item.icon_url ?? item.icon, 'image')
+				}
 			],
-			__typename: 'GenAIProductItemCardPrimitive',
+			__typename: 'GenAIProductItemCardPrimitive'
 		}))
 
-		const section = AIRich.newLayout(Array.isArray(data) ? 'HScroll' : 'Single', Array.isArray(data) ? product : product[0])
+		const section = AIRich.newLayout(
+			Array.isArray(data) ? 'HScroll' : 'Single',
+			Array.isArray(data) ? product : product[0]
+		)
 
 		const submessage = this.createAlert('GenAIProductItemCardPrimitive')
 
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
 	addPost(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (!((data && typeof data === 'object' && !Array.isArray(data)) || (Array.isArray(data) && data.every((item) => item && typeof item === 'object' && !Array.isArray(item))))) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Post items must be an object or an array of objects')
 		}
 
 		const posts = Array.isArray(data) ? data : [data]
 
-		const primitives = posts.map((p) => ({
+		const primitives = posts.map(p => ({
 			title: p.title ?? '',
 			subtitle: p.subtitle ?? '',
 			username: p.username ?? '',
-			profile_picture_url: Toolkit.resolveMedia(this.#client, p.profile_picture_url ?? p.profile_url ?? p.profile ?? '', 'image'),
+			profile_picture_url: Toolkit.resolveMedia(
+				this.#client,
+				p.profile_picture_url ?? p.profile_url ?? p.profile ?? '',
+				'image'
+			),
 			is_verified: !!(p.is_verified || p.verified),
 			thumbnail_url: Toolkit.resolveMedia(this.#client, p.thumbnail_url ?? p.thumbnail ?? '', 'image'),
 			post_caption: p.post_caption ?? p.caption ?? '',
@@ -1530,7 +1606,7 @@ export class AIRich extends BaseBuilder {
 			is_carousel: posts.length > 1,
 			orientation: p.orientation ?? 'LANDSCAPE',
 			post_type: p.post_type ?? 'VIDEO',
-			__typename: 'GenAIPostPrimitive',
+			__typename: 'GenAIPostPrimitive'
 		}))
 
 		const section = AIRich.newLayout('HScroll', primitives)
@@ -1540,7 +1616,7 @@ export class AIRich extends BaseBuilder {
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1551,18 +1627,18 @@ export class AIRich extends BaseBuilder {
 
 		const section = AIRich.newLayout('Single', {
 			text,
-			__typename: 'GenAIMetadataTextPrimitive',
+			__typename: 'GenAIMetadataTextPrimitive'
 		})
 
 		const submessage = {
 			messageType: 2,
-			messageText: text,
+			messageText: text
 		}
 
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
@@ -1573,23 +1649,28 @@ export class AIRich extends BaseBuilder {
 
 		const section = AIRich.newLayout('Single', {
 			text: 'ⓘ ' + text,
-			__typename: 'GenAIMetadataTextPrimitive',
+			__typename: 'GenAIMetadataTextPrimitive'
 		})
 
 		const submessage = {
 			messageType: 2,
-			messageText: text,
+			messageText: text
 		}
 
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
 	addWidget(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (!((data && typeof data === 'object' && !Array.isArray(data)) || (Array.isArray(data) && data.every((item) => item && typeof item === 'object' && !Array.isArray(item))))) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Widget must be an object or an array of objects')
 		}
 
@@ -1597,20 +1678,20 @@ export class AIRich extends BaseBuilder {
 
 		const items = isArray ? data : [data]
 
-		const widgets = items.map((item) => ({
+		const widgets = items.map(item => ({
 			__typename: 'GenAI3PExtWidgetPrimitive',
 
 			header: {
 				__typename: 'GenAI3PExtWidgetStandardHeader',
 				title: item.title ?? '',
-				...(item.header ?? {}),
+				...(item.header ?? {})
 			},
 
 			body: {
 				__typename: 'GenAI3PExtCalendarEventList',
 				sections: item.sections ?? [],
 
-				ctas: (item.actions ?? []).map((action) => ({
+				ctas: (item.actions ?? []).map((action: any) => ({
 					__typename: 'GenAI3PExtWidgetCTA',
 					label: action.label ?? '',
 					state: action.state ?? 'PENDING',
@@ -1620,28 +1701,37 @@ export class AIRich extends BaseBuilder {
 					...(action.toast && {
 						toast: {
 							__typename: 'GenAI3PExtWidgetToast',
-							label: action.toast.label ?? action.label ?? '',
-						},
-					}),
+							label: action.toast.label ?? action.label ?? ''
+						}
+					})
 				})),
 
-				...(item.body ?? {}),
-			},
+				...(item.body ?? {})
+			}
 		}))
 
-		const section = AIRich.newLayout(layout ?? (isArray ? 'HScroll' : 'Single'), isArray ? widgets : widgets[0], options)
+		const section = AIRich.newLayout(
+			layout ?? (isArray ? 'HScroll' : 'Single'),
+			isArray ? widgets : widgets[0],
+			options
+		)
 
 		const submessage = this.createAlert('GenAI3PExtWidgetStandardHeader')
 
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
 	addFooterAction(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (!((data && typeof data === 'object' && !Array.isArray(data)) || (Array.isArray(data) && data.every((item) => item && typeof item === 'object' && !Array.isArray(item))))) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Footer action must be an object or an array of objects')
 		}
 
@@ -1649,50 +1739,56 @@ export class AIRich extends BaseBuilder {
 
 		const items = isArray ? data : [data]
 
-		const actions = items.map((item) => ({
+		const actions = items.map(item => ({
 			__typename: 'GenAIFooterActionPrimitive',
 
 			cta_text: item.text ?? item.cta_text ?? '',
 
 			cta_type: item.type ?? item.cta_type ?? 'OPEN_FULL_VIEW',
 
-			cta_url: item.url ?? item.cta_url ?? '',
+			cta_url: item.url ?? item.cta_url ?? ''
 		}))
 
-		const section = AIRich.newLayout(layout ?? (isArray ? 'HScroll' : 'Single'), isArray ? actions : actions[0], options)
+		const section = AIRich.newLayout(
+			layout ?? (isArray ? 'HScroll' : 'Single'),
+			isArray ? actions : actions[0],
+			options
+		)
 
 		const submessage = this.createAlert('GenAIFooterActionPrimitive')
 
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
 	addSuggest(suggestion: string | string[], { scroll = true, layout, id, replace, insertAt }: any = {}): this {
-		if (!(typeof suggestion === 'string' || (Array.isArray(suggestion) && suggestion.every((v) => typeof v === 'string')))) {
+		if (
+			!(typeof suggestion === 'string' || (Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string')))
+		) {
 			throw new TypeError('Suggestion must be a string or array of strings')
 		}
 
 		const suggest = Array.isArray(suggestion)
-			? suggestion.map((text) => ({
+			? suggestion.map(text => ({
 					prompt_text: text,
 					prompt_type: 'SUGGESTED_PROMPT',
-					__typename: 'GenAIFollowUpSuggestionPillPrimitive',
+					__typename: 'GenAIFollowUpSuggestionPillPrimitive'
 				}))
 			: [
 					{
 						prompt_text: suggestion,
 						prompt_type: 'SUGGESTED_PROMPT',
-						__typename: 'GenAIFollowUpSuggestionPillPrimitive',
-					},
+						__typename: 'GenAIFollowUpSuggestionPillPrimitive'
+					}
 				]
 
 		const type = layout ?? (suggest.length === 1 ? 'Single' : scroll ? 'HScroll' : 'ActionRow')
 
 		const section = AIRich.newLayout(type, type === 'Single' ? suggest[0] : suggest, {
-			__typename: AIRich.SECTION_TYPENAME,
+			__typename: AIRich.SECTION_TYPENAME
 		})
 
 		const submessage = this.createAlert('GenAIFollowUpSuggestionPillPrimitive')
@@ -1700,13 +1796,30 @@ export class AIRich extends BaseBuilder {
 		return this._addContent(section, submessage, {
 			id,
 			replace,
-			insertAt,
+			insertAt
 		})
 	}
 
 	async build(
 		jid: string,
-		{ bypassDownload = true, forwarded = false, forwardWrapper = false, notification = false, includesUnifiedResponse = true, includesSubmessages = true, botJid = undefined, forwardingScore = 1, botEntryPointOrigin = AIRich.BOT_ENTRY_POINT_META_AI_FORWARD, messageSharing = true, disclaimerText = '', verification = 'auto', quoted, quotedParticipant, messageId, ...options }: AIRichBuildOptions = {}
+		{
+			bypassDownload = true,
+			forwarded = false,
+			forwardWrapper = false,
+			notification = false,
+			includesUnifiedResponse = true,
+			includesSubmessages = true,
+			botJid = undefined,
+			forwardingScore = 1,
+			botEntryPointOrigin = AIRich.BOT_ENTRY_POINT_META_AI_FORWARD,
+			messageSharing = true,
+			disclaimerText = '',
+			verification = 'auto',
+			quoted,
+			quotedParticipant,
+			messageId,
+			...options
+		}: AIRichBuildOptions = {}
 	): Promise<any> {
 		const forward = forwarded
 			? {
@@ -1718,10 +1831,10 @@ export class AIRich extends BaseBuilder {
 						? {
 								botMessageSharingInfo: {
 									botEntryPointOrigin,
-									forwardScore: forwardingScore,
-								},
+									forwardScore: forwardingScore
+								}
 							}
-						: {}),
+						: {})
 				}
 			: {}
 
@@ -1730,8 +1843,8 @@ export class AIRich extends BaseBuilder {
 					sessionTransparencyMetadata: {
 						...(disclaimerText ? { disclaimerText } : {}),
 						hcaId: `hca_${Date.now()}`,
-						sessionTransparencyType: 1,
-					},
+						sessionTransparencyType: 1
+					}
 				}
 			: {}
 
@@ -1740,23 +1853,27 @@ export class AIRich extends BaseBuilder {
 					stanzaId: quoted?.key?.id || quoted?.id,
 					participant: quotedParticipant || quoted?.key?.participant || quoted?.participant || quoted?.key?.remoteJid,
 					quotedType: 0,
-					quotedMessage: typeof quoted === 'object' && quoted !== null ? (quoted.message ?? quoted) : undefined,
+					quotedMessage: typeof quoted === 'object' && quoted !== null ? (quoted.message ?? quoted) : undefined
 				}
 			: {}
 
-		const resolvedSections = (await waitAllPromises(this._sections)).map((section: any) => AIRich.normalizeSection(section))
+		const resolvedSections = (await waitAllPromises(this._sections)).map((section: any) =>
+			AIRich.normalizeSection(section)
+		)
 
 		const sections = this._footer
 			? [
 					...resolvedSections,
 					AIRich.newLayout('Single', {
 						text: this._footer,
-						__typename: 'GenAIMetadataTextPrimitive',
-					}),
+						__typename: 'GenAIMetadataTextPrimitive'
+					})
 				]
 			: resolvedSections
 
-		const footerSections = (await waitAllPromises(this._footerSections)).map((section: any) => AIRich.normalizeSection(section))
+		const footerSections = (await waitAllPromises(this._footerSections)).map((section: any) =>
+			AIRich.normalizeSection(section)
+		)
 		const embeddedScreens = await waitAllPromises(this._embeddedScreens)
 
 		if (this._dynamic && !this._signedUnifiedResponse) {
@@ -1790,8 +1907,8 @@ export class AIRich extends BaseBuilder {
 						...notif,
 						...(verificationField ? { verificationMetadata: verificationField } : {}),
 						botResponseId: this._botResponseId,
-						...this._botMetadataExtra,
-					},
+						...this._botMetadataExtra
+					}
 				},
 				...this._extraPayload,
 				...AIRich.wrapRichResponse(
@@ -1799,28 +1916,29 @@ export class AIRich extends BaseBuilder {
 						messageType: 1,
 						submessages: includesSubmessages ? await waitAllPromises(this._submessages) : [],
 						unifiedResponse: {
-							data: includesUnifiedResponse && this._signedUnifiedResponse
-								? this._signedUnifiedResponse
-								: includesUnifiedResponse
-								? Buffer.from(
-										Toolkit.stringifyEscaped({
-											response_id: this._responseId,
-											...this._responseMeta,
-											sections,
-											...(footerSections.length ? { footer_sections: footerSections } : {}),
-											...(embeddedScreens.length ? { embedded_screens: embeddedScreens } : {}),
-										})
-									).toString('base64')
-								: '',
+							data:
+								includesUnifiedResponse && this._signedUnifiedResponse
+									? this._signedUnifiedResponse
+									: includesUnifiedResponse
+										? Buffer.from(
+												Toolkit.stringifyEscaped({
+													response_id: this._responseId,
+													...this._responseMeta,
+													sections,
+													...(footerSections.length ? { footer_sections: footerSections } : {}),
+													...(embeddedScreens.length ? { embedded_screens: embeddedScreens } : {})
+												})
+											).toString('base64')
+										: ''
 						},
 						contextInfo: {
 							...forward,
 							...qObj,
-							...this._contextInfo,
-						},
+							...this._contextInfo
+						}
 					},
 					forwardWrapper
-				),
+				)
 			} as AnyMessageContent,
 			{ messageId: messageId || generateMessageIDV2(), ...options } as MessageGenerationOptions
 		)
@@ -1830,7 +1948,11 @@ export class AIRich extends BaseBuilder {
 		return built
 	}
 
-	async buildEdit(targetJid: string, targetId: string, { msg, messageId, forwardWrapper = false, ...options }: any = {}): Promise<any> {
+	async buildEdit(
+		targetJid: string,
+		targetId: string,
+		{ msg, messageId, forwardWrapper = false, ...options }: any = {}
+	): Promise<any> {
 		if (!msg) {
 			msg = (await this.build(targetJid, { forwardWrapper, ...options })).message
 		}
@@ -1845,10 +1967,10 @@ export class AIRich extends BaseBuilder {
 			key: {
 				remoteJid: targetJid,
 				fromMe: true,
-				id: targetId,
+				id: targetId
 			},
 			type: 14,
-			editedMessage,
+			editedMessage
 		}
 
 		return generateWAMessageFromContent(
@@ -1858,7 +1980,11 @@ export class AIRich extends BaseBuilder {
 		)
 	}
 
-	async sendEdit(jid: string, id: string, { msg, messageId, additionalNodes = [], ...options }: any = {}): Promise<any> {
+	async sendEdit(
+		jid: string,
+		id: string,
+		{ msg, messageId, additionalNodes = [], ...options }: any = {}
+	): Promise<any> {
 		jid = jid ?? this._lastMessageKey?.remoteJid
 		id = id ?? this._lastMessageKey?.id
 
@@ -1873,25 +1999,37 @@ export class AIRich extends BaseBuilder {
 		const msgEdit = await this.buildEdit(jid, id, {
 			msg,
 			messageId: messageId || generateMessageIDV2(),
-			...options,
+			...options
 		})
 
 		await this.#client.relayMessage(jid, msgEdit.message, {
 			messageId: msgEdit.key.id,
-			additionalNodes,
+			additionalNodes
 		})
 
 		return msgEdit
 	}
 
-	async send(jid: string, { bypassDownload = true, forwarded = false, notification = false, includesUnifiedResponse = true, includesSubmessages = true, messageId, additionalNodes = [], ...options }: AIRichSendOptions = {}): Promise<any> {
+	async send(
+		jid: string,
+		{
+			bypassDownload = true,
+			forwarded = false,
+			notification = false,
+			includesUnifiedResponse = true,
+			includesSubmessages = true,
+			messageId,
+			additionalNodes = [],
+			...options
+		}: AIRichSendOptions = {}
+	): Promise<any> {
 		const msg: any = await this.build(jid, {
 			forwarded,
 			notification,
 			includesUnifiedResponse,
 			includesSubmessages,
 			messageId,
-			...options,
+			...options
 		})
 
 		if (msg.aiVerification === 'placeholder') {
@@ -1901,13 +2039,13 @@ export class AIRich extends BaseBuilder {
 		await this.#client.relayMessage(msg.key.remoteJid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes,
-			...options,
+			...options
 		})
 
 		if (includesUnifiedResponse && bypassDownload) {
 			try {
 				await this.sendEdit(jid, msg.key.id, {
-					msg: msg.message,
+					msg: msg.message
 				})
 			} catch (error: any) {
 				error.relayedKey = msg.key
@@ -1925,50 +2063,486 @@ export class AIRich extends BaseBuilder {
 	static tokenizer(code: string, lang: string = 'javascript'): any {
 		const keywordsMap: Record<string, Set<string>> = {
 			javascript: new Set([
-				'break', 'case', 'catch', 'continue', 'debugger', 'delete', 'do', 'else', 'finally', 'for', 'function', 'if', 'in', 'instanceof', 'new', 'return', 'switch', 'this', 'throw', 'try', 'typeof', 'var', 'void', 'while', 'with', 'true', 'false', 'null', 'undefined', 'class', 'const', 'let', 'super', 'extends', 'export', 'import', 'yield', 'static', 'constructor', 'async', 'await', 'get', 'set',
+				'break',
+				'case',
+				'catch',
+				'continue',
+				'debugger',
+				'delete',
+				'do',
+				'else',
+				'finally',
+				'for',
+				'function',
+				'if',
+				'in',
+				'instanceof',
+				'new',
+				'return',
+				'switch',
+				'this',
+				'throw',
+				'try',
+				'typeof',
+				'var',
+				'void',
+				'while',
+				'with',
+				'true',
+				'false',
+				'null',
+				'undefined',
+				'class',
+				'const',
+				'let',
+				'super',
+				'extends',
+				'export',
+				'import',
+				'yield',
+				'static',
+				'constructor',
+				'async',
+				'await',
+				'get',
+				'set'
 			]),
 
 			typescript: new Set([
-				'abstract', 'any', 'as', 'asserts', 'bigint', 'boolean', 'declare', 'enum', 'implements', 'infer', 'interface', 'is', 'keyof', 'module', 'namespace', 'never', 'readonly', 'require', 'number', 'object', 'override', 'private', 'protected', 'public', 'satisfies', 'string', 'symbol', 'type', 'unknown', 'using', 'from', 'break', 'case', 'catch', 'continue', 'do', 'else', 'finally', 'for', 'function', 'if', 'new', 'return', 'switch', 'this', 'throw', 'try', 'var', 'void', 'while', 'class', 'const', 'let', 'extends', 'import', 'export', 'async', 'await',
+				'abstract',
+				'any',
+				'as',
+				'asserts',
+				'bigint',
+				'boolean',
+				'declare',
+				'enum',
+				'implements',
+				'infer',
+				'interface',
+				'is',
+				'keyof',
+				'module',
+				'namespace',
+				'never',
+				'readonly',
+				'require',
+				'number',
+				'object',
+				'override',
+				'private',
+				'protected',
+				'public',
+				'satisfies',
+				'string',
+				'symbol',
+				'type',
+				'unknown',
+				'using',
+				'from',
+				'break',
+				'case',
+				'catch',
+				'continue',
+				'do',
+				'else',
+				'finally',
+				'for',
+				'function',
+				'if',
+				'new',
+				'return',
+				'switch',
+				'this',
+				'throw',
+				'try',
+				'var',
+				'void',
+				'while',
+				'class',
+				'const',
+				'let',
+				'extends',
+				'import',
+				'export',
+				'async',
+				'await'
 			]),
 
 			python: new Set([
-				'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield',
+				'False',
+				'None',
+				'True',
+				'and',
+				'as',
+				'assert',
+				'async',
+				'await',
+				'break',
+				'class',
+				'continue',
+				'def',
+				'del',
+				'elif',
+				'else',
+				'except',
+				'finally',
+				'for',
+				'from',
+				'global',
+				'if',
+				'import',
+				'in',
+				'is',
+				'lambda',
+				'nonlocal',
+				'not',
+				'or',
+				'pass',
+				'raise',
+				'return',
+				'try',
+				'while',
+				'with',
+				'yield'
 			]),
 
 			java: new Set([
-				'abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class', 'const', 'continue', 'default', 'do', 'double', 'else', 'enum', 'extends', 'final', 'finally', 'float', 'for', 'goto', 'if', 'implements', 'import', 'instanceof', 'int', 'interface', 'long', 'native', 'new', 'package', 'private', 'protected', 'public', 'return', 'short', 'static', 'strictfp', 'super', 'switch', 'synchronized', 'this', 'throw', 'throws', 'transient', 'try', 'void', 'volatile', 'while',
+				'abstract',
+				'assert',
+				'boolean',
+				'break',
+				'byte',
+				'case',
+				'catch',
+				'char',
+				'class',
+				'const',
+				'continue',
+				'default',
+				'do',
+				'double',
+				'else',
+				'enum',
+				'extends',
+				'final',
+				'finally',
+				'float',
+				'for',
+				'goto',
+				'if',
+				'implements',
+				'import',
+				'instanceof',
+				'int',
+				'interface',
+				'long',
+				'native',
+				'new',
+				'package',
+				'private',
+				'protected',
+				'public',
+				'return',
+				'short',
+				'static',
+				'strictfp',
+				'super',
+				'switch',
+				'synchronized',
+				'this',
+				'throw',
+				'throws',
+				'transient',
+				'try',
+				'void',
+				'volatile',
+				'while'
 			]),
 
 			golang: new Set([
-				'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map', 'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var',
+				'break',
+				'case',
+				'chan',
+				'const',
+				'continue',
+				'default',
+				'defer',
+				'else',
+				'fallthrough',
+				'for',
+				'func',
+				'go',
+				'goto',
+				'if',
+				'import',
+				'interface',
+				'map',
+				'package',
+				'range',
+				'return',
+				'select',
+				'struct',
+				'switch',
+				'type',
+				'var'
 			]),
 
 			c: new Set([
-				'auto', 'break', 'case', 'char', 'const', 'continue', 'default', 'do', 'double', 'else', 'enum', 'extern', 'float', 'for', 'goto', 'if', 'int', 'long', 'register', 'return', 'short', 'signed', 'sizeof', 'static', 'struct', 'switch', 'typedef', 'union', 'unsigned', 'void', 'volatile', 'while',
+				'auto',
+				'break',
+				'case',
+				'char',
+				'const',
+				'continue',
+				'default',
+				'do',
+				'double',
+				'else',
+				'enum',
+				'extern',
+				'float',
+				'for',
+				'goto',
+				'if',
+				'int',
+				'long',
+				'register',
+				'return',
+				'short',
+				'signed',
+				'sizeof',
+				'static',
+				'struct',
+				'switch',
+				'typedef',
+				'union',
+				'unsigned',
+				'void',
+				'volatile',
+				'while'
 			]),
 
 			cpp: new Set([
-				'alignas', 'alignof', 'and', 'auto', 'bool', 'break', 'case', 'catch', 'class', 'const', 'constexpr', 'continue', 'delete', 'do', 'double', 'else', 'enum', 'explicit', 'export', 'extern', 'false', 'float', 'for', 'friend', 'if', 'inline', 'int', 'long', 'mutable', 'namespace', 'new', 'noexcept', 'nullptr', 'operator', 'private', 'protected', 'public', 'return', 'short', 'signed', 'sizeof', 'static', 'struct', 'switch', 'template', 'this', 'throw', 'true', 'try', 'typedef', 'typename', 'union', 'unsigned', 'using', 'virtual', 'void', 'while',
+				'alignas',
+				'alignof',
+				'and',
+				'auto',
+				'bool',
+				'break',
+				'case',
+				'catch',
+				'class',
+				'const',
+				'constexpr',
+				'continue',
+				'delete',
+				'do',
+				'double',
+				'else',
+				'enum',
+				'explicit',
+				'export',
+				'extern',
+				'false',
+				'float',
+				'for',
+				'friend',
+				'if',
+				'inline',
+				'int',
+				'long',
+				'mutable',
+				'namespace',
+				'new',
+				'noexcept',
+				'nullptr',
+				'operator',
+				'private',
+				'protected',
+				'public',
+				'return',
+				'short',
+				'signed',
+				'sizeof',
+				'static',
+				'struct',
+				'switch',
+				'template',
+				'this',
+				'throw',
+				'true',
+				'try',
+				'typedef',
+				'typename',
+				'union',
+				'unsigned',
+				'using',
+				'virtual',
+				'void',
+				'while'
 			]),
 
 			php: new Set([
-				'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch', 'class', 'clone', 'const', 'continue', 'declare', 'default', 'do', 'echo', 'else', 'elseif', 'empty', 'enddeclare', 'endfor', 'endforeach', 'endif', 'endswitch', 'endwhile', 'extends', 'final', 'finally', 'fn', 'for', 'foreach', 'function', 'global', 'goto', 'if', 'implements', 'include', 'include_once', 'instanceof', 'interface', 'match', 'namespace', 'new', 'null', 'or', 'private', 'protected', 'public', 'require', 'require_once', 'return', 'static', 'switch', 'throw', 'trait', 'try', 'use', 'var', 'while', 'yield',
+				'abstract',
+				'and',
+				'array',
+				'as',
+				'break',
+				'callable',
+				'case',
+				'catch',
+				'class',
+				'clone',
+				'const',
+				'continue',
+				'declare',
+				'default',
+				'do',
+				'echo',
+				'else',
+				'elseif',
+				'empty',
+				'enddeclare',
+				'endfor',
+				'endforeach',
+				'endif',
+				'endswitch',
+				'endwhile',
+				'extends',
+				'final',
+				'finally',
+				'fn',
+				'for',
+				'foreach',
+				'function',
+				'global',
+				'goto',
+				'if',
+				'implements',
+				'include',
+				'include_once',
+				'instanceof',
+				'interface',
+				'match',
+				'namespace',
+				'new',
+				'null',
+				'or',
+				'private',
+				'protected',
+				'public',
+				'require',
+				'require_once',
+				'return',
+				'static',
+				'switch',
+				'throw',
+				'trait',
+				'try',
+				'use',
+				'var',
+				'while',
+				'yield'
 			]),
 
 			rust: new Set([
-				'as', 'break', 'const', 'continue', 'crate', 'else', 'enum', 'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'let', 'loop', 'match', 'mod', 'move', 'mut', 'pub', 'ref', 'return', 'self', 'Self', 'static', 'struct', 'super', 'trait', 'true', 'type', 'unsafe', 'use', 'where', 'while',
+				'as',
+				'break',
+				'const',
+				'continue',
+				'crate',
+				'else',
+				'enum',
+				'extern',
+				'false',
+				'fn',
+				'for',
+				'if',
+				'impl',
+				'in',
+				'let',
+				'loop',
+				'match',
+				'mod',
+				'move',
+				'mut',
+				'pub',
+				'ref',
+				'return',
+				'self',
+				'Self',
+				'static',
+				'struct',
+				'super',
+				'trait',
+				'true',
+				'type',
+				'unsafe',
+				'use',
+				'where',
+				'while'
 			]),
 
 			html: new Set([
-				'html', 'head', 'body', 'div', 'span', 'p', 'a', 'img', 'video', 'audio', 'script', 'style', 'link', 'meta', 'form', 'input', 'button', 'table', 'tr', 'td', 'th', 'ul', 'ol', 'li', 'section', 'article', 'header', 'footer', 'nav', 'main',
+				'html',
+				'head',
+				'body',
+				'div',
+				'span',
+				'p',
+				'a',
+				'img',
+				'video',
+				'audio',
+				'script',
+				'style',
+				'link',
+				'meta',
+				'form',
+				'input',
+				'button',
+				'table',
+				'tr',
+				'td',
+				'th',
+				'ul',
+				'ol',
+				'li',
+				'section',
+				'article',
+				'header',
+				'footer',
+				'nav',
+				'main'
 			]),
 
 			bash: new Set([
-				'if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'do', 'done', 'case', 'esac', 'function', 'in', 'select', 'until', 'break', 'continue', 'return', 'export', 'readonly', 'local', 'declare',
+				'if',
+				'then',
+				'else',
+				'elif',
+				'fi',
+				'for',
+				'while',
+				'do',
+				'done',
+				'case',
+				'esac',
+				'function',
+				'in',
+				'select',
+				'until',
+				'break',
+				'continue',
+				'return',
+				'export',
+				'readonly',
+				'local',
+				'declare'
 			]),
 
-			markdown: new Set(['#', '##', '###', '####', '#####', '######']),
+			markdown: new Set(['#', '##', '###', '####', '#####', '######'])
 		}
 
 		if (!lang || lang === 'txt' || lang === 'text' || lang === 'plaintext') {
@@ -1976,15 +2550,15 @@ export class AIRich extends BaseBuilder {
 				codeBlock: [
 					{
 						codeContent: code,
-						highlightType: 0,
-					},
+						highlightType: 0
+					}
 				],
 				unified_codeBlock: [
 					{
 						content: code,
-						type: 'DEFAULT',
-					},
-				],
+						type: 'DEFAULT'
+					}
+				]
 			}
 		}
 
@@ -1994,7 +2568,7 @@ export class AIRich extends BaseBuilder {
 			2: 'METHOD',
 			3: 'STR',
 			4: 'NUMBER',
-			5: 'COMMENT',
+			5: 'COMMENT'
 		}
 
 		const keywords = keywordsMap[lang.toLowerCase()] || new Set<string>()
@@ -2012,7 +2586,7 @@ export class AIRich extends BaseBuilder {
 			} else {
 				tokens.push({
 					codeContent: content,
-					highlightType: type,
+					highlightType: type
 				})
 			}
 		}
@@ -2031,12 +2605,12 @@ export class AIRich extends BaseBuilder {
 		}
 
 		while (i < code.length) {
-			const c = code[i]
+			const c = code.charAt(i)
 
 			if (/\s/.test(c)) {
 				const s = i
 
-				while (i < code.length && /\s/.test(code[i])) {
+				while (i < code.length && /\s/.test(code.charAt(i))) {
 					i++
 				}
 
@@ -2044,10 +2618,10 @@ export class AIRich extends BaseBuilder {
 				continue
 			}
 
-			if ((c === '/' && code[i + 1] === '/') || (c === '#' && ['python', 'bash'].includes(lang))) {
+			if ((c === '/' && code.charAt(i + 1) === '/') || (c === '#' && ['python', 'bash'].includes(lang))) {
 				const s = i
 
-				while (i < code.length && code[i] !== '\n') {
+				while (i < code.length && code.charAt(i) !== '\n') {
 					i++
 				}
 
@@ -2062,9 +2636,9 @@ export class AIRich extends BaseBuilder {
 				i++
 
 				while (i < code.length) {
-					if (code[i] === '\\' && i + 1 < code.length) {
+					if (code.charAt(i) === '\\' && i + 1 < code.length) {
 						i += 2
-					} else if (code[i] === q) {
+					} else if (code.charAt(i) === q) {
 						i++
 						break
 					} else {
@@ -2079,7 +2653,7 @@ export class AIRich extends BaseBuilder {
 			if (/[0-9]/.test(c)) {
 				const s = i
 
-				while (i < code.length && /[0-9._]/.test(code[i])) {
+				while (i < code.length && /[0-9._]/.test(code.charAt(i))) {
 					i++
 				}
 
@@ -2090,7 +2664,7 @@ export class AIRich extends BaseBuilder {
 			if (/[a-zA-Z_$]/.test(c)) {
 				const s = i
 
-				while (i < code.length && isIdentifier(code[i])) {
+				while (i < code.length && isIdentifier(code.charAt(i))) {
 					i++
 				}
 
@@ -2103,21 +2677,21 @@ export class AIRich extends BaseBuilder {
 				} else if (lang === 'css') {
 					let j = i
 
-					while (j < code.length && /\s/.test(code[j])) {
+					while (j < code.length && /\s/.test(code.charAt(j))) {
 						j++
 					}
 
-					if (code[j] === ':') {
+					if (code.charAt(j) === ':') {
 						type = 1
 					}
 				} else if (lang === 'html') {
 					let p = s - 1
 
-					while (p >= 0 && /\s/.test(code[p])) {
+					while (p >= 0 && /\s/.test(code.charAt(p))) {
 						p--
 					}
 
-					if (code[p] === '<' || (code[p] === '/' && code[p - 1] === '<')) {
+					if (code.charAt(p) === '<' || (code.charAt(p) === '/' && code.charAt(p - 1) === '<')) {
 						type = 1
 					}
 				}
@@ -2125,11 +2699,11 @@ export class AIRich extends BaseBuilder {
 				if (type === 0) {
 					let j = i
 
-					while (j < code.length && /\s/.test(code[j])) {
+					while (j < code.length && /\s/.test(code.charAt(j))) {
 						j++
 					}
 
-					if (code[j] === '(') {
+					if (code.charAt(j) === '(') {
 						type = 2
 					}
 				}
@@ -2144,58 +2718,65 @@ export class AIRich extends BaseBuilder {
 
 		return {
 			codeBlock: tokens,
-			unified_codeBlock: tokens.map((t) => ({
+			unified_codeBlock: tokens.map(t => ({
 				content: t.codeContent,
-				type: TYPE_MAP[t.highlightType],
-			})),
+				type: TYPE_MAP[t.highlightType]
+			}))
 		}
 	}
 
-	static toTableMetadata(arr: string[][], { hyperlink = true, citation = true, latex = true, deeplink = true }: ExtractIEOptions = {}): any {
-		if (!Array.isArray(arr) || !arr.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'string'))) {
+	static toTableMetadata(
+		arr: string[][],
+		{ hyperlink = true, citation = true, latex = true, deeplink = true }: ExtractIEOptions = {}
+	): any {
+		if (!Array.isArray(arr) || !arr.every(row => Array.isArray(row) && row.every(cell => typeof cell === 'string'))) {
 			throw new TypeError('Table must be a nested array of strings')
 		}
 
 		const [header, ...rows] = arr
 
-		const maxLen = Math.max(header.length, ...rows.map((r) => r.length))
+		if (!header) {
+			throw new TypeError('Table must be a non-empty nested array of strings')
+		}
+
+		const maxLen = Math.max(header.length, ...rows.map(r => r.length))
 
 		const normalize = (r: string[]): string[] => [...r, ...Array(maxLen - r.length).fill('')]
 
 		const unified_rows = [
 			{
 				is_header: true,
-				cells: normalize(header),
+				cells: normalize(header)
 			},
-			...rows.map((r) => ({
+			...rows.map(r => ({
 				is_header: false,
-				cells: normalize(r),
-			})),
-		].map((row) => {
-			const markdown_cells = row.cells.map((cell) => {
+				cells: normalize(r)
+			}))
+		].map(row => {
+			const markdown_cells = row.cells.map(cell => {
 				const extracted = extractIE(cell, { hyperlink, citation, latex, deeplink })
 
 				return {
 					text: extracted.text,
-					...(extracted.inline_entities.length ? { inline_entities: extracted.inline_entities } : {}),
+					...(extracted.inline_entities.length ? { inline_entities: extracted.inline_entities } : {})
 				}
 			})
 
 			return {
 				...row,
-				...(markdown_cells.some((c) => (c as any).inline_entities?.length) ? { markdown_cells } : {}),
+				...(markdown_cells.some(c => (c as any).inline_entities?.length) ? { markdown_cells } : {})
 			}
 		})
 
-		const rowsMeta = unified_rows.map((r) => ({
+		const rowsMeta = unified_rows.map(r => ({
 			items: r.cells,
-			...(r.is_header ? { isHeading: true } : {}),
+			...(r.is_header ? { isHeading: true } : {})
 		}))
 
 		return {
 			title: '',
 			rows: rowsMeta,
-			unified_rows,
+			unified_rows
 		}
 	}
 
@@ -2215,10 +2796,11 @@ export class AIRich extends BaseBuilder {
 			return
 		}
 		AIRich._placeholderWarned = true
-		const message = 'AIRich: verification: "placeholder" memasang proof palsu, jadi status verifikasinya FAILED dan '
-			+ 'kartu ini termasker di klien yang mengaktifkan ai_rich_response_unknown_sender_verification_masking_enabled. '
-			+ 'Bawaannya "auto" (proof dihilangkan, status UNKNOWN) tidak kena cabang masking itu. '
-			+ 'Untuk kartu yang pasti tampil pakai Button/ButtonV2/Carousel, atau teruskan jawaban Meta AI asli lewat forwardRichResponse.'
+		const message =
+			'AIRich: verification: "placeholder" memasang proof palsu, jadi status verifikasinya FAILED dan ' +
+			'kartu ini termasker di klien yang mengaktifkan ai_rich_response_unknown_sender_verification_masking_enabled. ' +
+			'Bawaannya "auto" (proof dihilangkan, status UNKNOWN) tidak kena cabang masking itu. ' +
+			'Untuk kartu yang pasti tampil pakai Button/ButtonV2/Carousel, atau teruskan jawaban Meta AI asli lewat forwardRichResponse.'
 		const logger = client?.logger ?? client?.ev?.logger
 		if (logger?.warn) {
 			logger.warn({ gate: 'ai_rich_response_unknown_sender_verification_masking_enabled' }, message)
@@ -2238,12 +2820,14 @@ export class AIRich extends BaseBuilder {
 			`\u004E\u0049\u0058\u0045\u004C\u002E\u004D\u0065\u0073\u0073\u0061\u0067\u0065\u0042\u0075\u0069\u006C\u0064\u0065\u0072\u0056${VERSION}\u002D\u0043\u0065\u0072\u0074\u0069\u0066\u0069\u0063\u0061\u0074\u0065\u0043\u0068\u0061\u0069\u006E\u002E\u004D\u0065\u0074\u0061\u0064\u0061\u0074\u0061`
 		)
 
-		const signature = Buffer.concat([signatureMaterial, crypto.randomBytes(64 - signatureMaterial.length)]).toString('base64')
+		const signature = Buffer.concat([signatureMaterial, crypto.randomBytes(64 - signatureMaterial.length)]).toString(
+			'base64'
+		)
 
 		const certificateChain = [
 			Buffer.concat([certificateMaterial, crypto.randomBytes(684 - certificateMaterial.length)]).toString('base64'),
 
-			Buffer.concat([certificateMaterial, crypto.randomBytes(892 - certificateMaterial.length)]).toString('base64'),
+			Buffer.concat([certificateMaterial, crypto.randomBytes(892 - certificateMaterial.length)]).toString('base64')
 		]
 
 		return {
@@ -2252,9 +2836,9 @@ export class AIRich extends BaseBuilder {
 					version: 1,
 					useCase: 1,
 					signature,
-					certificateChain,
-				},
-			],
+					certificateChain
+				}
+			]
 		}
 	}
 
@@ -2281,7 +2865,7 @@ export class AIRich extends BaseBuilder {
 		FlexibleCountGrid: 'primitives',
 		RichListItem: 'text_content',
 		MultipleResponse: 'responses',
-		IGSuggestedBloomCard: 'primitives',
+		IGSuggestedBloomCard: 'primitives'
 	})
 
 	static SECTION_TYPENAME = 'GenAIUnifiedResponseSection'
@@ -2298,12 +2882,16 @@ export class AIRich extends BaseBuilder {
 			...extra,
 			view_model: {
 				[field]: data,
-				__typename: `GenAI${name}LayoutViewModel`,
-			},
+				__typename: `GenAI${name}LayoutViewModel`
+			}
 		}
 	}
 
-	_makeNode(id: string | null | undefined, section: AIRichSection | null, submessage: AIRichSubmessage | null): AIRichNode {
+	_makeNode(
+		id: string | null | undefined,
+		section: AIRichSection | null,
+		submessage: AIRichSubmessage | null
+	): AIRichNode {
 		return { id: id ?? null, section: section ?? null, submessage: submessage ?? null }
 	}
 
@@ -2322,7 +2910,9 @@ export class AIRich extends BaseBuilder {
 		this._idIndex.set(id, node)
 	}
 
-	_unregisterId(node: AIRichNode): void {
+	_unregisterId(node: AIRichNode | undefined): void {
+		if (!node) return
+
 		if (node.id && this._idIndex.get(node.id) === node) {
 			this._idIndex.delete(node.id)
 		}
@@ -2344,7 +2934,7 @@ export class AIRich extends BaseBuilder {
 		return {
 			id: node.id,
 			section: node.section,
-			submessage: node.submessage,
+			submessage: node.submessage
 		}
 	}
 
@@ -2353,10 +2943,14 @@ export class AIRich extends BaseBuilder {
 			throw new InvalidTargetError(`Node index ${index} is out of range (0-${this._nodes.length - 1})`, { index })
 		}
 
-		const node = this._nodes[index]
+		// index was validated in range above, so the node exists
+		const node = this._nodes[index]!
 
 		if (node.id) {
-			throw new AIRichError(`Node at index ${index} already has id "${node.id}"`, 'ALREADY_HAS_ID', { index, id: node.id })
+			throw new AIRichError(`Node at index ${index} already has id "${node.id}"`, 'ALREADY_HAS_ID', {
+				index,
+				id: node.id
+			})
 		}
 
 		this._registerId(node, id)
@@ -2404,19 +2998,29 @@ export class AIRich extends BaseBuilder {
 		return { id: target, offset: 0 }
 	}
 
-	_resolveNodeIndex(target: string | [string, number]): { id: string; offset: number; baseIndex: number; index: number } {
+	_resolveNodeIndex(target: string | [string, number]): {
+		id: string
+		offset: number
+		baseIndex: number
+		index: number
+	} {
 		const { id, offset } = this._resolveTarget(target)
 		const node = this._getNode(id)
 		const baseIndex = this._nodes.indexOf(node)
 
 		if (baseIndex === -1) {
-			throw new InvalidTargetError(`Item id "${id}" is registered but not present in the node list (internal desync)`, { id })
+			throw new InvalidTargetError(`Item id "${id}" is registered but not present in the node list (internal desync)`, {
+				id
+			})
 		}
 
 		const index = baseIndex + offset
 
 		if (index < 0 || index >= this._nodes.length) {
-			throw new InvalidTargetError(`Target "${id}" with offset ${offset} resolves to index ${index}, which is out of range (0-${this._nodes.length - 1})`, { id, offset, index })
+			throw new InvalidTargetError(
+				`Target "${id}" with offset ${offset} resolves to index ${index}, which is out of range (0-${this._nodes.length - 1})`,
+				{ id, offset, index }
+			)
 		}
 
 		return { id, offset, baseIndex, index }
@@ -2435,7 +3039,7 @@ export class AIRich extends BaseBuilder {
 			}
 		}
 
-		return items.map((item) => AIRich.normalizeSection(item))
+		return items.map(item => AIRich.normalizeSection(item))
 	}
 
 	_validateSubmessages(submessage: any): AIRichSubmessage[] {
@@ -2459,13 +3063,20 @@ export class AIRich extends BaseBuilder {
 		const m = submessages.length
 
 		if (m === 0) return sections.map(() => null)
-		if (m === 1) return sections.map((_, i) => (i === 0 ? submessages[0] : null))
+		if (m === 1) return sections.map((_, i) => (i === 0 ? (submessages[0] ?? null) : null))
 		if (m === n) return submessages
 
-		throw new ContentValidationError(`Cannot pair ${m} submessage(s) with ${n} section(s): expected 0, 1, or ${n}`, { sectionCount: n, submessageCount: m })
+		throw new ContentValidationError(`Cannot pair ${m} submessage(s) with ${n} section(s): expected 0, 1, or ${n}`, {
+			sectionCount: n,
+			submessageCount: m
+		})
 	}
 
-	_addContent(section: AIRichSection | AIRichSection[], submessage: any, { id, replace, insertAt }: ContentIdOptions = {}): this {
+	_addContent(
+		section: AIRichSection | AIRichSection[],
+		submessage: any,
+		{ id, replace, insertAt }: ContentIdOptions = {}
+	): this {
 		this._dropSignature()
 
 		const hasReplace = replace !== undefined && replace !== null && replace !== ''
@@ -2486,7 +3097,7 @@ export class AIRich extends BaseBuilder {
 		if (id !== undefined && id !== null && id !== '' && sections.length !== 1) {
 			throw new ContentValidationError('One id can only be assigned to one node', {
 				id,
-				sectionCount: sections.length,
+				sectionCount: sections.length
 			})
 		}
 
@@ -2495,9 +3106,9 @@ export class AIRich extends BaseBuilder {
 		}
 
 		const pairedSubmessages = sections.map((_, index) => {
-			if (!submessages.length) return undefined
+			if (!submessages.length) return null
 
-			return submessages.length === 1 ? submessages[0] : submessages[index]
+			return submessages.length === 1 ? (submessages[0] ?? null) : (submessages[index] ?? null)
 		})
 
 		if (id && this._idIndex.has(id) && !(hasReplace && this._resolveTarget(replace as any)?.id === id)) {
@@ -2505,7 +3116,7 @@ export class AIRich extends BaseBuilder {
 		}
 
 		const newNodes = sections.map((currentSection, index) => {
-			return this._makeNode(index === 0 ? id : null, currentSection, pairedSubmessages[index])
+			return this._makeNode(index === 0 ? id : null, currentSection, pairedSubmessages[index] ?? null)
 		})
 
 		if (hasReplace) {
@@ -2520,7 +3131,8 @@ export class AIRich extends BaseBuilder {
 			}
 
 			const oldNode = this._nodes[target.index]
-			const newNode = newNodes[0]
+			// newNodes.length === 1 was checked above, so the node exists
+			const newNode = newNodes[0]!
 
 			if (!newNode.id && oldNode?.id) {
 				newNode.id = oldNode.id
@@ -2569,11 +3181,12 @@ export class AIRich extends BaseBuilder {
 	}
 
 	addSection(section: AIRichSection | AIRichSection[], { submessage, text, ...options }: any = {}): this {
-		const paired = submessage !== undefined
-			? submessage
-			: text !== undefined
-				? { messageType: 2, messageText: String(text) }
-				: undefined
+		const paired =
+			submessage !== undefined
+				? submessage
+				: text !== undefined
+					? { messageType: 2, messageText: String(text) }
+					: undefined
 		return this._addContent(section, paired, options)
 	}
 
@@ -2592,7 +3205,10 @@ export class AIRich extends BaseBuilder {
 		}
 
 		if (id !== undefined && id !== null && id !== '' && items.length !== 1) {
-			throw new ContentValidationError('One id can only be assigned to one submessage', { id, submessageCount: items.length })
+			throw new ContentValidationError('One id can only be assigned to one submessage', {
+				id,
+				submessageCount: items.length
+			})
 		}
 
 		this._dropSignature()
@@ -2606,7 +3222,8 @@ export class AIRich extends BaseBuilder {
 
 			const target = this._resolveNodeIndex(replace as any)
 			const oldNode = this._nodes[target.index]
-			const newNode = newNodes[0]
+			// newNodes.length === 1 was checked above, so the node exists
+			const newNode = newNodes[0]!
 
 			if (!newNode.id && oldNode?.id) {
 				newNode.id = oldNode.id
@@ -2660,11 +3277,11 @@ export class AIRich extends BaseBuilder {
 	}
 
 	get _sections(): AIRichSection[] {
-		return this._nodes.filter((n) => n.section !== null).map((n) => n.section as AIRichSection)
+		return this._nodes.filter(n => n.section !== null).map(n => n.section as AIRichSection)
 	}
 
 	get _submessages(): AIRichSubmessage[] {
-		return this._nodes.filter((n) => n.submessage !== null).map((n) => n.submessage as AIRichSubmessage)
+		return this._nodes.filter(n => n.submessage !== null).map(n => n.submessage as AIRichSubmessage)
 	}
 
 	get sections(): AIRichSection[] {
@@ -2672,7 +3289,7 @@ export class AIRich extends BaseBuilder {
 	}
 
 	get items(): any[] {
-		return this._sections.flatMap((section) => {
+		return this._sections.flatMap(section => {
 			const vm = section?.view_model
 
 			if (Array.isArray(vm?.primitives)) {
@@ -2690,5 +3307,14 @@ export class AIRich extends BaseBuilder {
 
 // Only the AIRich members of the original MessageBuilder are exported here:
 // Button / ButtonV2 / Carousel live in ./builders.ts.
-export const MessageBuilder = { VERSION, AIRich, Toolkit, AIRichError, ItemNotFoundError, DuplicateIdError, InvalidTargetError, ContentValidationError }
+export const MessageBuilder = {
+	VERSION,
+	AIRich,
+	Toolkit,
+	AIRichError,
+	ItemNotFoundError,
+	DuplicateIdError,
+	InvalidTargetError,
+	ContentValidationError
+}
 export const MB = MessageBuilder
