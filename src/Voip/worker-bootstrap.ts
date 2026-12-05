@@ -666,7 +666,7 @@ const WACryptoHkdfSync: any = {
 			.digest()
 		const n = Math.ceil(length / 32)
 		const okm = Buffer.alloc(n * 32)
-		let prev = Buffer.alloc(0)
+		let prev: Buffer = Buffer.alloc(0)
 		for (let i = 0; i < n; i++) {
 			prev = crypto
 				.createHmac('sha256', prk)
