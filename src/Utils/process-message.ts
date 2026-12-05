@@ -15,7 +15,8 @@ import type {
 	SignalRepositoryWithLIDStore,
 	SocketConfig,
 	WAMessage,
-	WAMessageKey
+	WAMessageKey,
+	WAMessageUpdate
 } from '../Types'
 import { WAMessageStubType } from '../Types'
 import { getContentType, normalizeMessageContent } from '../Utils/messages'
@@ -230,6 +231,17 @@ type EventContext = {
 	responderJid: string
 }
 
+type MessageEditContext = {
+	/** normalised jid of the person that wrote the original message */
+	originalSenderJid: string
+	/** ID of the original message */
+	originalMsgId: string
+	/** original message enc key (its `messageSecret`) */
+	editEncKey: Uint8Array
+	/** jid of the person that edited the message */
+	editorJid: string
+}
+
 /**
  * Decrypt a poll vote
  * @param vote encrypted vote
@@ -287,6 +299,125 @@ export function decryptEventResponse(
 
 	function toBinary(txt: string) {
 		return Buffer.from(txt)
+	}
+}
+
+/**
+ * Decrypt a message edit
+ *
+ * Edits sent by other clients arrive as a `secretEncryptedMessage` with
+ * `secretEncType` MESSAGE_EDIT; the plaintext is a protocol message
+ * wrapping the edited content. The key is derived from the original
+ * message's `messageSecret`, like poll votes and event responses.
+ *
+ * @param edit encrypted edit
+ * @param ctx additional info about the edited message required for decryption
+ * @returns the decrypted message (a protocol message wrapping the edited content)
+ */
+export function decryptMessageEdit(
+	{ encPayload, encIv }: proto.Message.ISecretEncryptedMessage,
+	{ originalSenderJid, originalMsgId, editEncKey, editorJid }: MessageEditContext
+) {
+	const sign = Buffer.concat([
+		toBinary(originalMsgId),
+		toBinary(originalSenderJid),
+		toBinary(editorJid),
+		toBinary('Message Edit'),
+		new Uint8Array([1])
+	])
+	const key0 = hmacSign(editEncKey, new Uint8Array(32), 'sha256')
+	const decKey = hmacSign(sign, key0, 'sha256')
+	// edits use an empty AAD, unlike poll votes and event responses
+	const aad = Buffer.alloc(0)
+	const decrypted = aesDecryptGCM(encPayload!, decKey, encIv!, aad)
+	return proto.Message.decode(decrypted)
+
+	function toBinary(txt: string) {
+		return Buffer.from(txt)
+	}
+}
+
+/**
+ * Resolves the PN (phone-number JID) of the author of a message key.
+ *
+ * The key may carry a LID; the edit decryption needs the PN form, so a
+ * LID is mapped through the LID mapping store. Returns '' when the
+ * author cannot be resolved.
+ */
+const resolveMessageEditAuthor = async (
+	key: WAMessageKey | undefined,
+	meId: string,
+	lidMapping: SignalRepositoryWithLIDStore['lidMapping']
+): Promise<string> => {
+	if (!key) {
+		return ''
+	}
+
+	const rawJid = key.fromMe
+		? key.participantAlt || key.participant || meId
+		: key.participantAlt || key.participant || key.remoteJidAlt || key.remoteJid
+	const normalized = rawJid ? jidNormalizedUser(rawJid) : ''
+	if (!normalized) {
+		return ''
+	}
+
+	if (!isLidUser(normalized)) {
+		return normalized
+	}
+
+	const pn = await lidMapping.getPNForLID(normalized)
+	return pn ? jidNormalizedUser(pn) : ''
+}
+
+type BuildEditUpdateArgs = {
+	encPayload: Uint8Array
+	encIv: Uint8Array
+	editEncKey: Uint8Array
+	originalSenderJid: string
+	originalMsgId: string
+	editorJid: string
+	targetKey: WAMessageKey
+	fallbackTimestamp: number
+	logger?: ILogger
+}
+
+/**
+ * Decrypts an encrypted message edit and builds the `messages.update`
+ * payload for the edited message, or null when the plaintext carries
+ * no edited content.
+ */
+const buildEditUpdate = (args: BuildEditUpdateArgs): WAMessageUpdate | null => {
+	const editedInner = decryptMessageEdit(
+		{ encPayload: args.encPayload, encIv: args.encIv },
+		{
+			editEncKey: args.editEncKey,
+			originalSenderJid: args.originalSenderJid,
+			originalMsgId: args.originalMsgId,
+			editorJid: args.editorJid
+		}
+	)
+	const editProtocol = editedInner.protocolMessage
+	const innerEdited = editProtocol?.editedMessage
+	if (!innerEdited) {
+		args.logger?.warn(
+			{ targetKey: args.targetKey },
+			'decrypted MESSAGE_EDIT plaintext had no protocolMessage.editedMessage — skipping update'
+		)
+		return null
+	}
+
+	return {
+		key: { ...args.targetKey },
+		update: {
+			message: {
+				editedMessage: {
+					message: innerEdited
+				}
+			},
+			messageTimestamp: editProtocol?.timestampMs
+				? Math.floor(toNumber(editProtocol.timestampMs) / 1000)
+				: args.fallbackTimestamp
+		}
 	}
 }
 
@@ -623,6 +754,74 @@ const processMessage = async (
 			}
 		} else {
 			logger?.warn({ creationMsgKey }, 'event creation message not found, cannot decrypt response')
+		}
+	} else if (
+		content?.secretEncryptedMessage &&
+		content.secretEncryptedMessage.secretEncType === proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT
+	) {
+		// an edit sent by another client: the edited content arrives
+		// encrypted, keyed by the original message's `messageSecret`
+		const secEnc = content.secretEncryptedMessage
+		const targetKey = secEnc.targetMessageKey as WAMessageKey | undefined
+		const targetId = typeof targetKey?.id === 'string' ? targetKey.id.trim() : ''
+		const targetRemoteJid = targetKey?.remoteJid || targetKey?.remoteJidAlt
+		if (!targetKey || !targetId || !targetRemoteJid) {
+			logger?.warn({ targetKey }, 'message edit: incomplete targetMessageKey — cannot decrypt')
+			return
+		}
+
+		const lookupTargetKey: WAMessageKey = {
+			...targetKey,
+			remoteJid: targetKey.remoteJid || targetKey.remoteJidAlt,
+			participant: targetKey.participant || targetKey.participantAlt
+		}
+		const targetMsg = await getMessage(lookupTargetKey)
+		if (!targetMsg) {
+			logger?.warn({ targetKey }, 'original message not found in store, cannot decrypt secretEncryptedMessage edit')
+			return
+		}
+
+		try {
+			const meIdNormalised = jidNormalizedUser(meId)
+			const editEncKey = targetMsg?.messageContextInfo?.messageSecret
+			if (!editEncKey?.length) {
+				logger?.warn({ targetKey }, 'message edit: missing messageSecret on original message — cannot decrypt')
+				return
+			}
+
+			const originalSenderJid = await resolveMessageEditAuthor(targetKey, meIdNormalised, signalRepository.lidMapping)
+			if (!originalSenderJid) {
+				logger?.warn({ targetKey }, 'message edit: original sender JID unavailable — cannot decrypt')
+				return
+			}
+
+			const editorJid = await resolveMessageEditAuthor(message.key, meIdNormalised, signalRepository.lidMapping)
+			if (!editorJid) {
+				logger?.warn({ key: message.key, targetKey }, 'message edit: editor JID unavailable — cannot decrypt')
+				return
+			}
+
+			if (!secEnc.encPayload?.length || !secEnc.encIv?.length) {
+				logger?.warn({ targetKey }, 'message edit: encrypted payload or IV missing — cannot decrypt')
+				return
+			}
+
+			const update = buildEditUpdate({
+				editEncKey,
+				encPayload: secEnc.encPayload,
+				encIv: secEnc.encIv,
+				originalSenderJid,
+				originalMsgId: targetId,
+				editorJid,
+				targetKey,
+				fallbackTimestamp: toNumber(message.messageTimestamp),
+				logger
+			})
+			if (update) {
+				ev.emit('messages.update', [update])
+			}
+		} catch (err) {
+			logger?.warn({ err, targetKey }, 'failed to decrypt secretEncryptedMessage MESSAGE_EDIT')
 		}
 	} else if (message.messageStubType) {
 		const jid = message.key?.remoteJid!
