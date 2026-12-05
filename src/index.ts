@@ -11,3 +11,20 @@ export * from './WAUSync/index'
 export type WASocket = ReturnType<typeof makeWASocket>
 export { makeWASocket }
 export default makeWASocket
+
+export {
+	VoipClient,
+	ActiveCall,
+	CallState,
+	makeVoipClient,
+	AudioFeeder,
+	VideoFeeder,
+	VIDEO_FORMAT_I420
+} from './Voip/index'
+export type {
+	CallStateValue,
+	VoipClientOptions,
+	VoipCallOptions,
+	VoipGroupCallOptions,
+	VoipCallInvite
+} from './Voip/index'
