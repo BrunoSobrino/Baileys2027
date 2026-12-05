@@ -594,7 +594,7 @@ export class VoipClient {
 			this._log('[RTC TC TOKEN FAST PATH ERROR]', err?.message || err)
 		}
 
-		if (!tcToken || !tcToken.length) {
+		if (!tcToken?.length) {
 			this._log('[RTC TC TOKEN WARNING] TC token kosong, lanjut startCall dengan token kosong.')
 			tcToken = undefined
 		}
@@ -678,7 +678,7 @@ export class VoipClient {
 			.map((participant: any) => {
 				const id = toBareJid(participant.id ?? participant.jid ?? '')
 				const pn = toBareJid(participant.phoneNumber ?? (id && !id.endsWith('@lid') ? id : ''))
-				const lid = toBareJid(participant.lid ?? (id && id.endsWith('@lid') ? id : ''))
+				const lid = toBareJid(participant.lid ?? (id?.endsWith('@lid') ? id : ''))
 				return { id, pn, lid }
 			})
 			.filter((member: GroupCallMember) => (member.pn || member.lid) && !isSelf(member))
@@ -899,7 +899,7 @@ export class VoipClient {
 		} catch {}
 
 		this._detachSocketHandlers()
-		this._relay?.closeAll()
+		void this._relay?.closeAll()
 		this._engine?.destroy()
 		if (!this._externalSocket) {
 			this._sock?.end?.()
@@ -1148,7 +1148,7 @@ export class VoipClient {
 		}
 
 		const call = this._activeCall
-		const playlist = call && call._playlist.length ? [...call._playlist] : [call?._audioSource ?? 'silence']
+		const playlist = call?._playlist.length ? [...call._playlist] : [call?._audioSource ?? 'silence']
 		this._log('[RTC AUDIO] start feeder:', {
 			playlist,
 			sampleRate: this._captureSampleRate,
