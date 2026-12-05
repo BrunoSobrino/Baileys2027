@@ -1,0 +1,1416 @@
+/**
+ * src/Voip/signaling.ts
+ *
+ * Puente de señalización de llamadas: negocia la llamada con los servidores
+ * de WhatsApp por XMPP sobre el socket ya autenticado (tokens TC, sesiones
+ * Signal, descubrimiento de dispositivos del peer, colas de señalización
+ * entrante/saliente, resolución LID↔PN).
+ *
+ * Portado a TypeScript desde Elaina (`src/Voip/signaling.js`, MIT).
+ * El stack VoIP se atribuye en el NOTICE.md de Elaina al proyecto
+ * `baileys-caller` de ShellTear, portado a ESM.
+ *
+ * Notas de integración:
+ * - El módulo de Baileys se carga con import dinámico (`../index.js`), como
+ *   en el origen: evita un import circular (`src/index.ts` re-exporta
+ *   `Voip`, y `Voip` necesita los helpers binarios de Baileys). La
+ *   interfaz `BaileysModule` describe solo lo que usa este archivo.
+ * - El socket se tipa como `any` (precedente de `builders.ts`:
+ *   `type SocketClient = any`): `WASocket` es un tipo enorme y la
+ *   señalización toca `query`, `sendNode`, `waitForMessage`,
+ *   `signalRepository`, `authState`, `ev` y `ws`.
+ * - Sin dependencias nuevas. Todo el tráfico va por el socket de WhatsApp
+ *   existente; no hay endpoints externos propios.
+ */
+
+import type { BinaryNode } from '../WABinary/index.js'
+import type { WasmEngine } from './wasm-engine.js'
+
+// TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
+// compile mientras se integra con el tipo WASocket del repo.
+type SocketClient = any
+
+const S_WHATSAPP_NET = '@s.whatsapp.net'
+const TC_TOKEN_REQUEST_TIMEOUT_MS = 15000
+const SESSION_CACHE_TTL_MS = 5 * 60000
+const ACK_TIMEOUT_MS = 15000
+
+/**
+ * Superficie de Baileys que usa la señalización, cargada por import
+ * dinámico. En el repo real se resuelve a `src/index.ts`.
+ */
+export interface BaileysModule {
+	jidDecode: (jid: string) => { user?: string; server?: string; device?: number } | undefined
+	jidEncode: (user: string, server: string) => string
+	decodeBinaryNode: (buffer: Buffer | Uint8Array) => Promise<BinaryNode>
+	encodeBinaryNode: (node: BinaryNode) => Uint8Array
+	getBinaryNodeChild: (node: BinaryNode, tag: string) => BinaryNode | undefined
+	getBinaryNodeChildren: (node: BinaryNode, tag: string) => BinaryNode[]
+	getAllBinaryNodeChildren: (node: BinaryNode) => BinaryNode[]
+	encodeWAMessage: (message: Record<string, unknown>) => Uint8Array
+	encodeSignedDeviceIdentity: (account: unknown, includeDeviceIdentity: boolean) => Uint8Array
+	unpadRandomMax16: (data: Uint8Array) => Uint8Array
+	parseAndInjectE2ESessions: (node: BinaryNode, repository: unknown) => Promise<void>
+	USyncQuery: any
+	USyncUser: any
+	proto: any
+}
+
+let _baileysModule: BaileysModule | null = null
+
+const loadBaileys = async (): Promise<BaileysModule> => {
+	if (_baileysModule) {
+		return _baileysModule
+	}
+
+	try {
+		_baileysModule = (await import('../index.js')) as unknown as BaileysModule
+		return _baileysModule
+	} catch {
+		throw new Error('Could not import internal Baileys2027 module.')
+	}
+}
+
+const getNodeChildren = (node: BinaryNode): BinaryNode[] => (Array.isArray(node.content) ? node.content : [])
+
+const setNodeChildren = (node: BinaryNode, children: BinaryNode[]): void => {
+	node.content = children.length ? children : undefined
+}
+
+const replaceNodeChild = (node: BinaryNode, tag: string, nextChild: BinaryNode): void => {
+	const children = getNodeChildren(node)
+	const index = children.findIndex(child => child.tag === tag)
+	if (index >= 0) {
+		children[index] = nextChild
+	} else {
+		children.push(nextChild)
+	}
+
+	setNodeChildren(node, children)
+}
+
+const removeNodeChildrenByTag = (node: BinaryNode, tag: string): void => {
+	setNodeChildren(
+		node,
+		getNodeChildren(node).filter(child => child.tag !== tag)
+	)
+}
+
+const parseCountAttr = (value: unknown, fallback = 0): number => {
+	const parsed = Number(value)
+	return Number.isFinite(parsed) ? parsed : fallback
+}
+
+/**
+ * Señalización de llamadas por XMPP sobre el socket de Baileys.
+ * `init()` debe llamarse antes de usarla (carga el módulo Baileys y
+ * engancha los tokens TC); `attachEngine()` conecta el motor WASM.
+ */
+export class SignalingBridge {
+	private _sock: SocketClient
+	private _log: (...args: any[]) => void
+	private _baileys: BaileysModule | null = null
+	private _voip: WasmEngine | null = null
+	private _observedTcTokens = new Map<string, { token: Buffer; timestamp: string }>()
+	private _pendingTcTokenWaiters = new Map<string, Array<(token: Buffer) => void>>()
+	private _ensuredSignalSessions = new Map<string, number>()
+	private _remoteDevicePeerByCallId = new Map<string, string>()
+	private _remoteObfuscatedPeerByCallId = new Map<string, string>()
+	private _remoteXmppRoutePeerByCallId = new Map<string, string>()
+	private _incomingCallPeerById = new Map<string, string>()
+	private _outgoingSignalingQueue: Promise<void> = Promise.resolve()
+	private _incomingSignalingQueue: Promise<void> = Promise.resolve()
+
+	constructor(config: { sock: SocketClient; logger?: (...args: any[]) => void; debug?: boolean }) {
+		this._sock = config.sock
+		this._log =
+			typeof config.logger === 'function'
+				? config.logger
+				: config.debug
+					? (...args: any[]) => console.log(...args)
+					: () => {}
+	}
+
+	setSocket(socket: SocketClient): void {
+		this._sock = socket
+	}
+
+	attachEngine(voip: WasmEngine | null): void {
+		this._voip = voip
+	}
+
+	async init(): Promise<void> {
+		this._baileys = await loadBaileys()
+		if (this._sock.authState?.keys?.set) {
+			const originalKeysSet = this._sock.authState.keys.set.bind(this._sock.authState.keys)
+			this._sock.authState.keys.set = async (data: any) => {
+				const result = await originalKeysSet(data)
+				const tcTokens = (data?.tctoken ?? {}) as Record<string, any>
+				for (const [jid, entry] of Object.entries(tcTokens)) {
+					if (entry?.token instanceof Uint8Array && entry.token.length > 0) {
+						this._rememberTcToken(jid, entry.token, entry.timestamp)
+					}
+				}
+
+				return result
+			}
+		}
+
+		if (this._sock.ev?.on) {
+			this._sock.ev.on('chats.update', (updates: any) => {
+				for (const update of updates || []) {
+					if (update?.id && update?.tcToken instanceof Uint8Array && update.tcToken.length > 0) {
+						this._log('[RTC TC TOKEN FROM CHATS.UPDATE]', {
+							jid: update.id,
+							length: update.tcToken.length
+						})
+						this._rememberTcToken(update.id, update.tcToken, String(Math.floor(Date.now() / 1000)))
+					}
+				}
+			})
+		}
+
+		if (this._sock.ws?.on) {
+			const handlePrivacyNotification = (node: BinaryNode): void => {
+				try {
+					if (node?.attrs?.type !== 'privacy_token') {
+						return
+					}
+
+					this._processPrivacyTokenNotification(node)
+				} catch (err: any) {
+					this._log('[RTC RAW PRIVACY TOKEN ERROR]', err?.message || err)
+				}
+			}
+
+			this._sock.ws.on('CB:notification,type:privacy_token', handlePrivacyNotification)
+			this._sock.ws.on('CB:notification', handlePrivacyNotification)
+		}
+	}
+
+	sendSignaling(peerJid: string, callId: string, xmlPayload: Uint8Array): void {
+		this._outgoingSignalingQueue = this._outgoingSignalingQueue
+			.then(() => this._doSendSignaling(peerJid, callId, xmlPayload))
+			.catch(err => {
+				this._log('[RTC SIGNALING ERROR]', err?.stack || err?.message || err)
+			})
+	}
+
+	processIncomingCall(node: BinaryNode, voip: WasmEngine, activeCallId: string): void {
+		this._incomingSignalingQueue = this._incomingSignalingQueue
+			.then(() => {
+				if (!voip || (typeof voip.isInitialized === 'function' && !voip.isInitialized())) {
+					return
+				}
+
+				return this._doProcessIncomingCall(node, voip, activeCallId)
+			})
+			.catch(err => {
+				this._log('[RTC INCOMING CALL ERROR]', err?.stack || err?.message || err)
+			})
+	}
+
+	processIncomingReceipt(node: BinaryNode, voip: WasmEngine, activeCallId: string): void {
+		this._incomingSignalingQueue = this._incomingSignalingQueue
+			.then(() => {
+				if (!voip || (typeof voip.isInitialized === 'function' && !voip.isInitialized())) {
+					return
+				}
+
+				return this._doProcessIncomingReceipt(node, voip, activeCallId)
+			})
+			.catch(err => {
+				this._log('[RTC INCOMING RECEIPT ERROR]', err?.stack || err?.message || err)
+			})
+	}
+
+	async requestTcToken(jid: string): Promise<Buffer | undefined> {
+		const userJid = this._toBareJid(jid)
+		const cached = await this._getTcToken(userJid)
+		if (cached?.length) {
+			return cached
+		}
+
+		const waiter = this._waitForTcToken(userJid, TC_TOKEN_REQUEST_TIMEOUT_MS)
+		const logResponse = (label: string, response: unknown): void => {
+			this._log(
+				`[RTC TC TOKEN RESPONSE:${label}]`,
+				JSON.stringify(
+					response,
+					(key, value) => {
+						if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
+							return `<buffer:${value.length}>`
+						}
+
+						return value
+					},
+					2
+				)
+			)
+		}
+
+		const tryReadResponse = async (label: string, response: unknown): Promise<Buffer | null> => {
+			logResponse(label, response)
+			const tokenNodes = this._findTcTokenNodes(response)
+			for (const tokenNode of tokenNodes) {
+				const content = tokenNode?.content
+				if (content instanceof Uint8Array && content.length > 0) {
+					const token = Buffer.from(content)
+					const timestamp = String(tokenNode.attrs?.t ?? Math.floor(Date.now() / 1000))
+					await this._storeTcToken(userJid, token, timestamp)
+					return token
+				}
+			}
+
+			return null
+		}
+
+		const attempts: Array<{ label: string; run: () => Promise<unknown> }> = []
+		if (typeof this._sock.getPrivacyTokens === 'function') {
+			attempts.push({
+				label: 'getPrivacyTokens',
+				run: () => this._sock.getPrivacyTokens([userJid])
+			})
+		}
+
+		attempts.push({
+			label: 'privacy-set-with-t',
+			run: () =>
+				this._sock.query({
+					tag: 'iq',
+					attrs: {
+						to: S_WHATSAPP_NET,
+						type: 'set',
+						xmlns: 'privacy',
+						id: this._sock.generateMessageTag()
+					},
+					content: [
+						{
+							tag: 'tokens',
+							attrs: {},
+							content: [
+								{
+									tag: 'token',
+									attrs: {
+										jid: userJid,
+										t: String(Math.floor(Date.now() / 1000)),
+										type: 'trusted_contact'
+									}
+								}
+							]
+						}
+					]
+				})
+		})
+		attempts.push({
+			label: 'privacy-set-no-t',
+			run: () =>
+				this._sock.query({
+					tag: 'iq',
+					attrs: {
+						to: S_WHATSAPP_NET,
+						type: 'set',
+						xmlns: 'privacy',
+						id: this._sock.generateMessageTag()
+					},
+					content: [
+						{
+							tag: 'tokens',
+							attrs: {},
+							content: [
+								{
+									tag: 'token',
+									attrs: {
+										jid: userJid,
+										type: 'trusted_contact'
+									}
+								}
+							]
+						}
+					]
+				})
+		})
+		for (const attempt of attempts) {
+			try {
+				const response = await attempt.run()
+				const token = await tryReadResponse(attempt.label, response)
+				if (token?.length) {
+					return token
+				}
+			} catch (err: any) {
+				this._log(`[RTC TC TOKEN REQUEST ERROR:${attempt.label}]`, err?.stack || err?.message || err)
+			}
+
+			const stored = await this._getTcToken(userJid)
+			if (stored?.length) {
+				return stored
+			}
+
+			const waited = await Promise.race([
+				waiter,
+				new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 2500))
+			])
+			if (waited?.length) {
+				return waited
+			}
+		}
+
+		const waited = await waiter
+		if (waited?.length) {
+			return waited
+		}
+
+		return this._getTcToken(userJid)
+	}
+
+	async ensureTcToken(...jids: string[]): Promise<Buffer | undefined> {
+		const uniqueJids = [...new Set(jids.map(jid => this._toBareJid(String(jid ?? '').trim())).filter(Boolean))]
+		for (const jid of uniqueJids) {
+			const cached = await this._getTcToken(jid)
+			if (cached?.length) {
+				return cached
+			}
+		}
+
+		for (const jid of uniqueJids) {
+			const fetched = await this.requestTcToken(jid)
+			if (fetched?.length) {
+				return fetched
+			}
+		}
+
+		return undefined
+	}
+
+	async discoverPeerDevices(peerJid: string): Promise<string[]> {
+		const bareJid = this._toBareJid(peerJid)
+		const baileys = this._requireBaileys()
+		const { jidDecode } = baileys
+		const decoded = jidDecode(bareJid)
+		if (!decoded?.user) {
+			return [bareJid]
+		}
+
+		const server = bareJid.endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+		const attempts: Array<[string, boolean, boolean]> = [
+			[bareJid, false, false],
+			[bareJid, true, false],
+			[bareJid, false, true],
+			[bareJid, true, true]
+		]
+		for (const [jid, useCache, ignoreZeroDevices] of attempts) {
+			try {
+				const devices = await this._sock.getUSyncDevices?.([jid], useCache, ignoreZeroDevices)
+				const jids: string[] = []
+				for (const device of devices || []) {
+					if (!device) {
+						continue
+					}
+
+					if (typeof device === 'string') {
+						jids.push(device)
+						continue
+					}
+
+					if (device.jid) {
+						jids.push(device.jid)
+						continue
+					}
+
+					const user = device.user || decoded.user
+					const dev = device.device
+					if (user && dev !== undefined && dev !== null) {
+						jids.push(`${user}:${dev}@${server}`)
+					}
+				}
+
+				const list = this._normalizeStartCallPeerList(jids)
+				if (list.length) {
+					this._log('[RTC DEVICES]', { peerJid: bareJid, list })
+					return list
+				}
+			} catch (err: any) {
+				this._log('[RTC DEVICES ERROR]', err?.message || err)
+			}
+		}
+
+		const fallback = [`${decoded.user}:0@${server}`]
+		this._log('[RTC DEVICES FALLBACK]', { peerJid: bareJid, fallback })
+		return fallback
+	}
+
+	async ensureSessionsForPeers(jids: string[]): Promise<void> {
+		const targets = this._expandSignalSessionTargets(jids)
+		if (targets.length) {
+			await this._ensureSignalSessions(targets, true)
+		}
+	}
+
+	async resolveLid(jid: string): Promise<string | undefined> {
+		const bare = this._toBareJid(String(jid || '').trim())
+		if (!bare) {
+			return undefined
+		}
+
+		if (bare.endsWith('@lid')) {
+			return bare
+		}
+
+		try {
+			const mapped = await this._sock.signalRepository?.lidMapping?.getLIDForPN?.(bare)
+			if (mapped) {
+				return this._toBareJid(mapped)
+			}
+		} catch {}
+
+		try {
+			const stored = await this._getStoredLidForPn(bare)
+			if (stored) {
+				return stored
+			}
+		} catch {}
+
+		const resolved = await this._resolveLidViaUSync(bare)
+		if (resolved) {
+			await this._storeLidPnMapping(resolved, bare)
+			return resolved
+		}
+
+		return undefined
+	}
+
+	async issueTcToken(jid: string): Promise<boolean> {
+		const userJid = this._toBareJid(jid)
+		const issuedAt = Math.floor(Date.now() / 1000)
+		try {
+			await this._sock.query({
+				tag: 'iq',
+				attrs: {
+					to: S_WHATSAPP_NET,
+					type: 'set',
+					xmlns: 'privacy',
+					id: this._sock.generateMessageTag()
+				},
+				content: [
+					{
+						tag: 'tokens',
+						attrs: {},
+						content: [
+							{
+								tag: 'token',
+								attrs: {
+									jid: userJid,
+									t: String(issuedAt),
+									type: 'trusted_contact'
+								}
+							}
+						]
+					}
+				]
+			})
+			return true
+		} catch (err: any) {
+			this._log('[RTC ISSUE TC TOKEN ERROR]', err?.message || err)
+			return false
+		}
+	}
+
+	getRemoteDeviceJid(callId: string): string | undefined {
+		return this._remoteDevicePeerByCallId.get(callId)
+	}
+
+	private _requireBaileys(): BaileysModule {
+		if (!this._baileys) {
+			throw new Error('SignalingBridge needs init() first: the Baileys module is not loaded yet.')
+		}
+
+		return this._baileys
+	}
+
+	private async _resolveLidViaUSync(pnJid: string): Promise<string | undefined> {
+		if (typeof this._sock.executeUSyncQuery !== 'function') {
+			return undefined
+		}
+
+		const { USyncQuery, USyncUser } = this._requireBaileys()
+		if (!USyncQuery || !USyncUser) {
+			return undefined
+		}
+
+		const query = new USyncQuery().withContext('message').withLIDProtocol()
+		query.withUser(new USyncUser().withId(pnJid))
+		try {
+			const result = await this._sock.executeUSyncQuery(query)
+			const row = (result?.list || []).find((item: any) => item?.id === pnJid || item?.lid)
+			const lid = this._normalizeLid(row?.lid)
+			if (lid) {
+				this._log('[RTC LID RESOLVED]', { pn: pnJid, lid })
+				return lid
+			}
+		} catch (err: any) {
+			this._log('[RTC RESOLVE LID USYNC ERROR]', err?.message || err)
+		}
+
+		return undefined
+	}
+
+	private _normalizeLid(value: unknown): string | undefined {
+		const raw = String(value || '').trim()
+		if (!raw) {
+			return undefined
+		}
+
+		if (raw.endsWith('@lid')) {
+			return this._toBareJid(raw)
+		}
+
+		if (raw.endsWith('@hosted.lid')) {
+			return this._toBareJid(raw)
+		}
+
+		if (/^\d+$/.test(raw)) {
+			return `${raw}@lid`
+		}
+
+		return raw.includes('@') ? this._toBareJid(raw) : `${raw}@lid`
+	}
+
+	private async _getStoredLidForPn(pnJid: string): Promise<string | undefined> {
+		const baileys = this._requireBaileys()
+		const decoded = baileys.jidDecode(pnJid)
+		if (!decoded?.user || !this._sock.authState?.keys?.get) {
+			return undefined
+		}
+
+		const stored = await this._sock.authState.keys.get('lid-mapping', [decoded.user])
+		const lidUser = stored?.[decoded.user]
+		if (!lidUser) {
+			return undefined
+		}
+
+		return this._normalizeLid(String(lidUser))
+	}
+
+	private async _storeLidPnMapping(lidJid: string, pnJid: string): Promise<void> {
+		const normalizedLid = this._normalizeLid(lidJid)
+		const normalizedPn = this._toBareJid(pnJid)
+		if (!normalizedLid || !normalizedPn) {
+			return
+		}
+
+		try {
+			await this._sock.signalRepository?.lidMapping?.storeLIDPNMappings?.([{ lid: normalizedLid, pn: normalizedPn }])
+		} catch {}
+
+		const baileys = this._requireBaileys()
+		const pnDecoded = baileys.jidDecode(normalizedPn)
+		const lidDecoded = baileys.jidDecode(normalizedLid)
+		if (!pnDecoded?.user || !lidDecoded?.user || !this._sock.authState?.keys?.set) {
+			return
+		}
+
+		try {
+			await this._sock.authState.keys.set({
+				'lid-mapping': {
+					[pnDecoded.user]: lidDecoded.user,
+					[`${lidDecoded.user}_reverse`]: pnDecoded.user
+				}
+			})
+		} catch {}
+	}
+
+	private async _doSendSignaling(peerJid: string, callId: string, xmlPayload: Uint8Array): Promise<void> {
+		const baileys = this._requireBaileys()
+		const { decodeBinaryNode, getBinaryNodeChild } = baileys
+		const rawPayload = Buffer.from(xmlPayload)
+		let voipNode: BinaryNode
+		try {
+			voipNode = await decodeBinaryNode(Buffer.concat([Buffer.from([0]), rawPayload]))
+		} catch {
+			voipNode = await decodeBinaryNode(rawPayload)
+		}
+
+		const signalingTag = String(voipNode.tag)
+		const effectivePeerJid = this._resolveOutboundPeerJid(callId, peerJid)
+		if (signalingTag === 'offer' && !voipNode.attrs['call-creator']) {
+			const selfCreator =
+				this._sock.authState?.creds?.me?.lid ||
+				this._sock.authState?.creds?.me?.lidJid ||
+				this._sock.authState?.creds?.me?.id ||
+				this._sock.user?.lid ||
+				this._sock.user?.id ||
+				this._sock.user?.jid
+			if (selfCreator) {
+				voipNode.attrs['call-creator'] = this._toBareJid(selfCreator)
+			}
+		}
+
+		const destination = getBinaryNodeChild(voipNode, 'destination')
+		if (destination) {
+			const destinations = getNodeChildren(destination)
+			const destinationJids = destinations.map(node => String(node.attrs.jid ?? '').trim()).filter(Boolean)
+			const sessionTargets = this._expandSignalSessionTargets(destinationJids)
+			if (sessionTargets.length) {
+				await this._ensureSignalSessions(sessionTargets, signalingTag === 'offer')
+			}
+
+			const rootEnc = getBinaryNodeChild(voipNode, 'enc')
+			const encCount = parseCountAttr(rootEnc?.attrs.count)
+			let includeDeviceIdentity = false
+			for (const destNode of destinations) {
+				const targetJid = String(destNode.attrs.jid ?? '').trim()
+				const destEnc = getBinaryNodeChild(destNode, 'enc')
+				if (!targetJid || !destEnc || !(destEnc.content instanceof Uint8Array)) {
+					continue
+				}
+
+				try {
+					const encrypted = await this._encryptCallKey(targetJid, destEnc.content, encCount)
+					includeDeviceIdentity = includeDeviceIdentity || encrypted.shouldIncludeDeviceIdentity
+					setNodeChildren(destNode, [encrypted.encNode])
+				} catch (err: any) {
+					this._log('[RTC ENCRYPT DEST ERROR]', err?.message || err)
+					for (const destinationNode of destinations) {
+						removeNodeChildrenByTag(destinationNode, 'enc')
+					}
+
+					break
+				}
+			}
+
+			if (includeDeviceIdentity) {
+				this._appendDeviceIdentity(voipNode)
+			}
+
+			await this._sendCallStanza(this._toBareJid(peerJid), voipNode, signalingTag, effectivePeerJid, peerJid)
+			return
+		}
+
+		if (signalingTag === 'offer' || signalingTag === 'enc_rekey') {
+			const enc = getBinaryNodeChild(voipNode, 'enc')
+			if (enc && enc.content instanceof Uint8Array) {
+				const targetJid = this._toCallDeviceJid(effectivePeerJid)
+				const encrypted = await this._encryptCallKey(targetJid, enc.content, parseCountAttr(enc.attrs.count))
+				replaceNodeChild(voipNode, 'enc', encrypted.encNode)
+				if (encrypted.shouldIncludeDeviceIdentity) {
+					this._appendDeviceIdentity(voipNode)
+				}
+
+				await this._sendCallStanza(targetJid, voipNode, signalingTag, effectivePeerJid, peerJid)
+				return
+			}
+		}
+
+		const routeTo =
+			signalingTag !== 'offer' && signalingTag !== 'enc_rekey'
+				? this._toBareJid(effectivePeerJid)
+				: this._toCallDeviceJid(effectivePeerJid)
+		await this._sendCallStanza(routeTo, voipNode, signalingTag, effectivePeerJid, peerJid)
+	}
+
+	private async _sendCallStanza(
+		routeTo: string,
+		voipNode: BinaryNode,
+		signalingTag: string,
+		effectivePeerJid: string,
+		callbackPeerJid: string
+	): Promise<void> {
+		const stanzaId = this._sock.generateMessageTag()
+		this._log('[RTC SEND CALL STANZA]', {
+			to: routeTo,
+			id: stanzaId,
+			tag: signalingTag,
+			peer: effectivePeerJid
+		})
+		await this._sock.sendNode({
+			tag: 'call',
+			attrs: { to: routeTo, id: stanzaId },
+			content: [voipNode]
+		})
+		void (async () => {
+			try {
+				if (typeof this._sock.waitForMessage !== 'function') {
+					this._log('[RTC CALL ACK] waitForMessage not available')
+					return
+				}
+
+				const ackNode = await this._sock.waitForMessage(stanzaId, ACK_TIMEOUT_MS)
+				this._log('[RTC CALL ACK]', ackNode?.attrs || null)
+				if (!ackNode || !this._voip) {
+					return
+				}
+
+				if (typeof this._voip.isInitialized === 'function' && !this._voip.isInitialized()) {
+					return
+				}
+
+				const baileys = this._requireBaileys()
+				const { encodeBinaryNode } = baileys
+				const ackPayload = Buffer.from(encodeBinaryNode(ackNode)).toString('base64')
+				const tcToken = await this.ensureTcToken(effectivePeerJid, callbackPeerJid)
+				try {
+					this._voip.handleSignalingAck({
+						payload: ackPayload,
+						ackError: ackNode.attrs?.error ?? '0',
+						msgType: ackNode.attrs?.type ?? signalingTag,
+						peerJid: effectivePeerJid,
+						extraData: tcToken
+					})
+				} catch (err: any) {
+					this._log('[RTC HANDLE ACK ERROR]', err?.message || err)
+				}
+			} catch (err: any) {
+				this._log('[RTC WAIT ACK ERROR]', err?.message || err)
+			}
+		})()
+	}
+
+	private async _doProcessIncomingCall(node: BinaryNode, voip: WasmEngine, activeCallId: string): Promise<void> {
+		const baileys = this._requireBaileys()
+		const { getAllBinaryNodeChildren, getBinaryNodeChild, encodeBinaryNode } = baileys
+		const voipChild = getAllBinaryNodeChildren(node)[0]
+		if (!voipChild) {
+			return
+		}
+
+		const incomingCallId = String(voipChild.attrs['call-id'] ?? voipChild.attrs.call_id ?? '')
+		const callIdForRouting = incomingCallId || activeCallId
+		if (activeCallId && incomingCallId && incomingCallId !== activeCallId) {
+			return
+		}
+
+		const senderDeviceJid =
+			String(voipChild.attrs.participant ?? '') ||
+			String(node.attrs.participant ?? '') ||
+			String(node.attrs.from ?? '') ||
+			String(voipChild.attrs['call-creator'] ?? '')
+		const callbackPeerJid = String(node.attrs.from ?? '') || senderDeviceJid
+		const platform = voipChild.attrs.platform ?? node.attrs.platform ?? ''
+		const appVersion = voipChild.attrs.version ?? node.attrs.version ?? ''
+		const epochId = voipChild.attrs.e ?? node.attrs.e ?? '0'
+		const timestamp = voipChild.attrs.t ?? node.attrs.t ?? '0'
+		const offline = !!(voipChild.attrs.offline ?? node.attrs.offline)
+		let usableNode = voipChild
+		if (getBinaryNodeChild(voipChild, 'enc')) {
+			usableNode = await this._maybeDecryptEnc(voipChild, senderDeviceJid)
+		}
+
+		const b64 = Buffer.from(encodeBinaryNode(usableNode)).toString('base64')
+		const storedPeerJid = callIdForRouting ? this._incomingCallPeerById.get(callIdForRouting) : undefined
+		let mappedRemoteDeviceJid = callIdForRouting ? this._remoteDevicePeerByCallId.get(callIdForRouting) : undefined
+		if (callIdForRouting && (callbackPeerJid || senderDeviceJid)) {
+			this._remoteXmppRoutePeerByCallId.set(callIdForRouting, callbackPeerJid || senderDeviceJid)
+			const hinted = this._pickConcreteRouteHint(senderDeviceJid, callbackPeerJid)
+			if (hinted && hinted !== mappedRemoteDeviceJid) {
+				mappedRemoteDeviceJid = hinted
+				this._remoteDevicePeerByCallId.set(callIdForRouting, hinted)
+			}
+		}
+
+		const routedPeerJid =
+			usableNode.tag === 'offer'
+				? this._preferDeviceRouteJid(senderDeviceJid, callbackPeerJid, storedPeerJid)
+				: this._preferOrderedRouteJid(mappedRemoteDeviceJid, storedPeerJid, senderDeviceJid, callbackPeerJid)
+		if (callIdForRouting && routedPeerJid) {
+			this._incomingCallPeerById.set(callIdForRouting, routedPeerJid)
+		}
+
+		const tcToken = await this.ensureTcToken(routedPeerJid, callbackPeerJid)
+		if (!voip || (typeof voip.isInitialized === 'function' && !voip.isInitialized())) {
+			return
+		}
+
+		switch (usableNode.tag) {
+			case 'offer':
+				voip.handleSignalingOffer({
+					payload: b64,
+					peerPlatform: Number(platform || 0),
+					peerAppVersion: appVersion,
+					epochId,
+					timestamp,
+					isOffline: offline,
+					isOfferNotContact: false,
+					peerJid: routedPeerJid,
+					tcToken
+				})
+				break
+			case 'ack':
+				voip.handleSignalingAck({
+					payload: b64,
+					ackError: usableNode.attrs.error ?? '0',
+					msgType: usableNode.attrs.type ?? '',
+					peerJid: routedPeerJid,
+					extraData: tcToken
+				})
+				break
+			default:
+				voip.handleSignalingMessage({
+					payload: b64,
+					peerPlatform: platform,
+					peerAppVersion: appVersion,
+					epochId,
+					timestamp,
+					isOffline: offline,
+					peerJid: routedPeerJid,
+					tcToken
+				})
+				if (callIdForRouting && (usableNode.tag === 'terminate' || usableNode.tag === 'reject')) {
+					this._incomingCallPeerById.delete(callIdForRouting)
+					this._remoteDevicePeerByCallId.delete(callIdForRouting)
+					this._remoteObfuscatedPeerByCallId.delete(callIdForRouting)
+					this._remoteXmppRoutePeerByCallId.delete(callIdForRouting)
+				}
+
+				break
+		}
+	}
+
+	private async _doProcessIncomingReceipt(node: BinaryNode, voip: WasmEngine, activeCallId: string): Promise<void> {
+		const baileys = this._requireBaileys()
+		const { getAllBinaryNodeChildren, encodeBinaryNode } = baileys
+		const receiptChild = getAllBinaryNodeChildren(node)[0]
+		if (!receiptChild) {
+			return
+		}
+
+		const incomingCallId = String(receiptChild.attrs['call-id'] ?? receiptChild.attrs.call_id ?? '')
+		const callIdForRouting = incomingCallId || activeCallId
+		if (activeCallId && incomingCallId && incomingCallId !== activeCallId) {
+			return
+		}
+
+		const callbackPeerJid = String(node.attrs.from ?? receiptChild.attrs['call-creator'] ?? '')
+		const storedPeerJid = callIdForRouting ? this._incomingCallPeerById.get(callIdForRouting) : undefined
+		const routedPeerJid = this._preferOrderedRouteJid(storedPeerJid, callbackPeerJid)
+		if (callIdForRouting && routedPeerJid) {
+			this._incomingCallPeerById.set(callIdForRouting, routedPeerJid)
+		}
+
+		const tcToken = await this.ensureTcToken(routedPeerJid, callbackPeerJid)
+		if (!voip || (typeof voip.isInitialized === 'function' && !voip.isInitialized())) {
+			return
+		}
+
+		voip.handleSignalingReceipt({
+			payload: Buffer.from(encodeBinaryNode(node)).toString('base64'),
+			peerJid: routedPeerJid,
+			tcToken
+		})
+	}
+
+	private async _maybeDecryptEnc(voipNode: BinaryNode, peerJid: string): Promise<BinaryNode> {
+		const baileys = this._requireBaileys()
+		const { getBinaryNodeChild, unpadRandomMax16, proto } = baileys
+		const enc = getBinaryNodeChild(voipNode, 'enc')
+		if (!enc || !(enc.content instanceof Uint8Array)) {
+			return voipNode
+		}
+
+		const type = enc.attrs.type
+		if (type !== 'pkmsg' && type !== 'msg') {
+			return voipNode
+		}
+
+		const candidates = [...new Set([peerJid, this._toCallDeviceJid(peerJid)])].filter(Boolean)
+		let lastErr: unknown
+		for (const jid of candidates) {
+			try {
+				const decrypted: Uint8Array = await this._sock.signalRepository.decryptMessage({
+					jid,
+					type,
+					ciphertext: enc.content
+				})
+				const parsed: any = proto.Message.decode(unpadRandomMax16(decrypted))
+				const callKey = parsed.call?.callKey as Uint8Array | undefined
+				if (!callKey || callKey.length === 0) {
+					throw new Error('decrypted signaling has no call.callKey')
+				}
+
+				enc.content = callKey
+				return voipNode
+			} catch (err) {
+				lastErr = err
+			}
+		}
+
+		throw lastErr
+	}
+
+	private async _encryptCallKey(
+		targetJid: string,
+		rawCallKey: Uint8Array,
+		count: number
+	): Promise<{ encNode: BinaryNode; shouldIncludeDeviceIdentity: boolean }> {
+		const baileys = this._requireBaileys()
+		const { encodeWAMessage } = baileys
+		const primaryDeviceJid = this._toPrimaryDeviceJid(targetJid)
+		const sessionTargets =
+			primaryDeviceJid && primaryDeviceJid !== targetJid ? [primaryDeviceJid, targetJid] : [targetJid]
+		await this._ensureSignalSessions(sessionTargets, false)
+		const { type, ciphertext } = await this._sock.signalRepository.encryptMessage({
+			jid: targetJid,
+			data: encodeWAMessage({ call: { callKey: Buffer.from(rawCallKey) } })
+		})
+		return {
+			encNode: {
+				tag: 'enc',
+				attrs: { v: '2', type, count: String(count) },
+				content: Buffer.from(ciphertext)
+			},
+			shouldIncludeDeviceIdentity: type === 'pkmsg'
+		}
+	}
+
+	private async _ensureSignalSessions(jids: string[], refresh: boolean): Promise<void> {
+		const targets = [...new Set(jids.filter(Boolean).map(jid => this._toCallDeviceJid(jid)))]
+		if (!targets.length) {
+			return
+		}
+
+		if (typeof this._sock.assertSessions === 'function') {
+			try {
+				await this._sock.assertSessions(targets, refresh)
+				return
+			} catch (err: any) {
+				this._log('[RTC ASSERT SESSIONS ERROR]', err?.message || err)
+			}
+		}
+
+		const baileys = this._requireBaileys()
+		const { parseAndInjectE2ESessions } = baileys
+		const missing: string[] = []
+		for (const jid of targets) {
+			try {
+				const signalId = this._sock.signalRepository.jidToSignalProtocolAddress(jid)
+				const cachedAt = this._ensuredSignalSessions.get(signalId)
+				if (!refresh && cachedAt && Date.now() - cachedAt < SESSION_CACHE_TTL_MS) {
+					continue
+				}
+
+				if (!refresh) {
+					const validation = await this._sock.signalRepository.validateSession(jid)
+					if (validation.exists) {
+						this._ensuredSignalSessions.set(signalId, Date.now())
+						continue
+					}
+				}
+
+				missing.push(jid)
+			} catch {
+				missing.push(jid)
+			}
+		}
+
+		if (!missing.length) {
+			return
+		}
+
+		try {
+			const sessionNode = await this._sock.query({
+				tag: 'iq',
+				attrs: {
+					xmlns: 'encrypt',
+					type: 'get',
+					to: S_WHATSAPP_NET,
+					id: this._sock.generateMessageTag()
+				},
+				content: [
+					{
+						tag: 'key',
+						attrs: {},
+						content: missing.map(jid => ({
+							tag: 'user',
+							attrs: { jid }
+						}))
+					}
+				]
+			})
+			await parseAndInjectE2ESessions(sessionNode, this._sock.signalRepository)
+			for (const jid of missing) {
+				try {
+					this._ensuredSignalSessions.set(this._sock.signalRepository.jidToSignalProtocolAddress(jid), Date.now())
+				} catch {}
+			}
+		} catch (err: any) {
+			this._log('[RTC ENSURE SIGNAL SESSION ERROR]', {
+				message: err?.message || String(err),
+				targets: missing
+			})
+			if (
+				String(err?.message || err)
+					.toLowerCase()
+					.includes('connection closed') ||
+				String(err?.message || err)
+					.toLowerCase()
+					.includes('socket')
+			) {
+				return
+			}
+
+			throw err
+		}
+	}
+
+	private _appendDeviceIdentity(voipNode: BinaryNode): void {
+		const baileys = this._requireBaileys()
+		const { getBinaryNodeChild, encodeSignedDeviceIdentity } = baileys
+		if (getBinaryNodeChild(voipNode, 'device-identity')) {
+			return
+		}
+
+		const account = this._sock.authState.creds.account
+		if (!account) {
+			return
+		}
+
+		const children = getNodeChildren(voipNode)
+		children.push({
+			tag: 'device-identity',
+			attrs: {},
+			content: encodeSignedDeviceIdentity(account, true)
+		})
+		setNodeChildren(voipNode, children)
+	}
+
+	private _toBareJid(jid: string): string {
+		const baileys = this._requireBaileys()
+		const { jidDecode, jidEncode } = baileys
+		const decoded = jidDecode(jid)
+		if (!decoded?.user) {
+			return jid
+		}
+
+		const server = String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+		return jidEncode(decoded.user, server)
+	}
+
+	private _toCallDeviceJid(jid: string): string {
+		const baileys = this._requireBaileys()
+		const { jidDecode } = baileys
+		const decoded = jidDecode(jid)
+		if (!decoded?.user) {
+			return jid
+		}
+
+		const server = String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+		if (decoded.device === undefined || decoded.device === null) {
+			return `${decoded.user}:0@${server}`
+		}
+
+		return `${decoded.user}:${decoded.device}@${server}`
+	}
+
+	private _toPrimaryDeviceJid(jid: string): string | undefined {
+		const baileys = this._requireBaileys()
+		const { jidDecode } = baileys
+		const decoded = jidDecode(jid)
+		if (!decoded?.user) {
+			return undefined
+		}
+
+		const device = decoded.device
+		if (device === null || device === undefined || device === 0) {
+			return undefined
+		}
+
+		const server = String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+		return `${decoded.user}:0@${server}`
+	}
+
+	private _hasConcreteDevice(jid: string): boolean {
+		const decoded = this._requireBaileys().jidDecode(jid)
+		return !!decoded?.user && decoded.device !== null && decoded.device !== undefined
+	}
+
+	private _preferDeviceRouteJid(...candidates: Array<string | undefined>): string {
+		for (const candidate of candidates) {
+			const jid = String(candidate ?? '').trim()
+			if (jid && this._hasConcreteDevice(jid)) {
+				return jid
+			}
+		}
+
+		for (const candidate of candidates) {
+			const jid = String(candidate ?? '').trim()
+			if (jid) {
+				return this._toCallDeviceJid(jid)
+			}
+		}
+
+		return ''
+	}
+
+	private _preferOrderedRouteJid(...candidates: Array<string | undefined>): string {
+		for (const candidate of candidates) {
+			const jid = String(candidate ?? '').trim()
+			if (jid) {
+				return this._toCallDeviceJid(jid)
+			}
+		}
+
+		return ''
+	}
+
+	private _pickConcreteRouteHint(...candidates: Array<string | undefined>): string {
+		for (const candidate of candidates) {
+			const jid = String(candidate ?? '').trim()
+			if (jid && this._hasConcreteDevice(jid)) {
+				return jid
+			}
+		}
+
+		return ''
+	}
+
+	private _resolveOutboundPeerJid(callId: string, wasmPeerJid: string): string {
+		const peerJid = String(wasmPeerJid ?? '').trim()
+		if (!peerJid || !callId) {
+			return peerJid
+		}
+
+		return this._remoteDevicePeerByCallId.get(callId) ?? peerJid
+	}
+
+	private _expandSignalSessionTargets(jids: string[]): string[] {
+		return [
+			...new Set(
+				jids.flatMap(jid => {
+					const primary = this._toPrimaryDeviceJid(jid)
+					return primary && primary !== jid ? [primary, jid] : [jid]
+				})
+			)
+		]
+	}
+
+	private _normalizeStartCallPeerList(jids: string[]): string[] {
+		const baileys = this._requireBaileys()
+		const { jidDecode } = baileys
+		const result = new Set<string>()
+		for (const jid of jids) {
+			const value = String(jid || '').trim()
+			if (!value) {
+				continue
+			}
+
+			const decoded = jidDecode(value)
+			if (!decoded?.user) {
+				result.add(value)
+				continue
+			}
+
+			const server = value.endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+			result.add(`${decoded.user}:0@${server}`)
+			if (decoded.device !== undefined && decoded.device !== null) {
+				result.add(`${decoded.user}:${decoded.device}@${server}`)
+			}
+		}
+
+		return [...result].slice(0, 5)
+	}
+
+	private _findTcTokenNodes(node: unknown): BinaryNode[] {
+		const result: BinaryNode[] = []
+		const walk = (item: unknown): void => {
+			if (!item) {
+				return
+			}
+
+			if (Array.isArray(item)) {
+				for (const child of item) {
+					walk(child)
+				}
+
+				return
+			}
+
+			if (typeof item !== 'object') {
+				return
+			}
+
+			const obj = item as BinaryNode
+			if (
+				obj.tag === 'token' &&
+				(obj.attrs?.type === 'trusted_contact' || obj.attrs?.type === undefined) &&
+				obj.content instanceof Uint8Array &&
+				obj.content.length > 0
+			) {
+				result.push(obj)
+			}
+
+			if (Array.isArray(obj.content)) {
+				for (const child of obj.content) {
+					walk(child)
+				}
+			}
+		}
+
+		walk(node)
+		return result
+	}
+
+	private _processPrivacyTokenNotification(node: BinaryNode): void {
+		const baileys = this._requireBaileys()
+		const { getAllBinaryNodeChildren, getBinaryNodeChildren } = baileys
+		const child = getAllBinaryNodeChildren(node)[0]
+		const tokenNodes = child ? getBinaryNodeChildren(child, 'token') : []
+		for (const tokenNode of tokenNodes) {
+			const jid = String(tokenNode.attrs?.jid || node.attrs?.from || '')
+			const content = tokenNode.content
+			if (jid && content instanceof Uint8Array && content.length > 0) {
+				this._log('[RTC TC TOKEN FROM RAW NOTIFICATION]', {
+					jid,
+					length: content.length
+				})
+				this._storeTcToken(
+					jid,
+					Buffer.from(content),
+					String(tokenNode.attrs?.t ?? Math.floor(Date.now() / 1000))
+				).catch(() => {})
+			}
+		}
+	}
+
+	private async _getTcTokenCandidateJids(jid: string): Promise<string[]> {
+		const result = new Set<string>()
+		const bare = this._toBareJid(jid)
+		if (bare) {
+			result.add(bare)
+		}
+
+		try {
+			const lid = await this._sock.signalRepository?.lidMapping?.getLIDForPN?.(bare)
+			if (lid) {
+				result.add(this._toBareJid(lid))
+			}
+		} catch {}
+
+		try {
+			const pn = await this._sock.signalRepository?.lidMapping?.getPNForLID?.(bare)
+			if (pn) {
+				result.add(this._toBareJid(pn))
+			}
+		} catch {}
+
+		return [...result].filter(Boolean)
+	}
+
+	private async _storeTcToken(jid: string, token: Uint8Array | Buffer, timestamp = ''): Promise<Buffer> {
+		const candidates = await this._getTcTokenCandidateJids(jid)
+		if (!candidates.length) {
+			candidates.push(this._toBareJid(jid))
+		}
+
+		const write: Record<string, { token: Buffer; timestamp: string }> = {}
+		for (const storageJid of candidates) {
+			if (!storageJid) {
+				continue
+			}
+
+			write[storageJid] = {
+				token: Buffer.from(token),
+				timestamp: String(timestamp || Math.floor(Date.now() / 1000))
+			}
+			this._rememberTcToken(storageJid, token, timestamp)
+		}
+
+		try {
+			if (Object.keys(write).length) {
+				await this._sock.authState.keys.set({ tctoken: write })
+			}
+		} catch {}
+
+		return Buffer.from(token)
+	}
+
+	private async _waitForTcToken(jid: string, timeoutMs = TC_TOKEN_REQUEST_TIMEOUT_MS): Promise<Buffer | undefined> {
+		const candidates = await this._getTcTokenCandidateJids(jid)
+		return new Promise(resolve => {
+			const timer = setTimeout(() => {
+				for (const candidate of candidates) {
+					const waiters = this._pendingTcTokenWaiters.get(candidate)
+					if (!waiters) {
+						continue
+					}
+
+					this._pendingTcTokenWaiters.set(
+						candidate,
+						waiters.filter(fn => fn !== done)
+					)
+				}
+
+				const anyWaiters = this._pendingTcTokenWaiters.get('*')
+				if (anyWaiters) {
+					this._pendingTcTokenWaiters.set(
+						'*',
+						anyWaiters.filter(fn => fn !== done)
+					)
+				}
+
+				resolve(undefined)
+			}, timeoutMs)
+			const done = (token: Buffer): void => {
+				clearTimeout(timer)
+				resolve(Buffer.from(token))
+			}
+
+			for (const candidate of candidates) {
+				const waiters = this._pendingTcTokenWaiters.get(candidate) || []
+				waiters.push(done)
+				this._pendingTcTokenWaiters.set(candidate, waiters)
+			}
+
+			const anyWaiters = this._pendingTcTokenWaiters.get('*') || []
+			anyWaiters.push(done)
+			this._pendingTcTokenWaiters.set('*', anyWaiters)
+		})
+	}
+
+	private _rememberTcToken(jid: string, token: Uint8Array | Buffer, timestamp = ''): void {
+		const bareJid = this._toBareJid(jid)
+		if (!token?.length) {
+			return
+		}
+
+		this._observedTcTokens.set(bareJid, {
+			token: Buffer.from(token),
+			timestamp
+		})
+		const notify = (key: string): void => {
+			const waiters = this._pendingTcTokenWaiters.get(key)
+			if (waiters?.length) {
+				this._pendingTcTokenWaiters.delete(key)
+				for (const waiter of waiters) {
+					waiter(Buffer.from(token))
+				}
+			}
+		}
+
+		notify(bareJid)
+		notify('*')
+	}
+
+	private async _getTcToken(jid: string): Promise<Buffer | undefined> {
+		const candidates = await this._getTcTokenCandidateJids(jid)
+		for (const candidate of candidates) {
+			const observed = this._observedTcTokens.get(candidate)?.token
+			if (observed?.length) {
+				return Buffer.from(observed)
+			}
+		}
+
+		try {
+			const data = await this._sock.authState.keys.get('tctoken', candidates)
+			for (const candidate of candidates) {
+				const token = data[candidate]?.token
+				if (token && token.length > 0) {
+					this._rememberTcToken(candidate, token, data[candidate]?.timestamp)
+					return Buffer.from(token)
+				}
+			}
+		} catch {}
+
+		return undefined
+	}
+}
+
+export default SignalingBridge
