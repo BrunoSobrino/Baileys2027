@@ -109,6 +109,14 @@ export interface WAUrlInfo {
 	jpegThumbnail?: Buffer
 	highQualityThumbnail?: proto.Message.IImageMessage
 	originalThumbnailUrl?: string
+	/** ancho al que se reescala la miniatura de `originalThumbnailUrl` (por defecto 640) */
+	thumbnailWidth?: number
+	/**
+	 * Si es `false`, no se sube la miniatura en alta calidad de
+	 * `originalThumbnailUrl` (solo se deja la miniatura pequeña).
+	 * Por defecto se sube cuando hay función de subida.
+	 */
+	generateHighQualityLinkPreview?: boolean
 }
 
 // types to generate WA messages
@@ -134,10 +142,21 @@ type WithDimensions = {
 	height?: number
 }
 
+/** una opción de encuesta: solo el nombre, o nombre + foto (hash opcional) */
+export type PollOption =
+	| string
+	| {
+			name: string
+			/** foto de la opción; se sube y se calcula su hash */
+			image?: WAMediaUpload
+			/** hash precalculado de la opción (evita subir la imagen) */
+			optionHash?: string
+	  }
+
 export type PollMessageOptions = {
 	name: string
 	selectableCount?: number
-	values: string[]
+	values: PollOption[]
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
@@ -297,6 +316,28 @@ export type WASendableProduct = Omit<proto.Message.ProductMessage.IProductSnapsh
 	productImage: WAMediaUpload
 }
 
+/** canción: se envía como audio con un `externalAdReply` (portada, título, autor, URL) */
+export type SongMessageOptions = {
+	/** audio de la canción */
+	audio: WAMediaUpload
+	/** portada; se incrusta como miniatura del anuncio externo */
+	artwork?: WAMediaUpload
+	title?: string
+	author?: string
+	/** URL que se muestra como origen del anuncio */
+	url?: string
+	/** miniatura grande en el anuncio (por defecto true) */
+	largeThumbnail?: boolean
+	thumbnailWidth?: number
+	/** tipo de medio del anuncio externo (1 = imagen, por defecto) */
+	mediaType?: number
+	mimetype?: string
+	/** si es true, se envía como nota de voz (exige opus) */
+	ptt?: boolean
+	/** duración del audio en segundos */
+	seconds?: number
+}
+
 export type AnyRegularMessageContent = (
 	| ({
 			text: string
@@ -375,6 +416,12 @@ export type AnyRegularMessageContent = (
 			businessOwnerJid?: string
 			body?: string
 			footer?: string
+			/** portada del producto; si falta, se usa `product.productImage` */
+			image?: WAMediaUpload
+	  }
+	| {
+			/** canción: audio con portada y anuncio externo (título/autor/URL) */
+			song: SongMessageOptions
 	  }
 	| SharePhoneNumber
 	| RequestPhoneNumber

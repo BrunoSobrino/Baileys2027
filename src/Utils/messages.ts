@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
 import { type Transform } from 'stream'
 import { proto } from '../../WAProto/index.js'
@@ -25,6 +25,7 @@ import type {
 	WAMessage,
 	WAMessageContent,
 	WAMessageKey,
+	WASendableProduct,
 	WATextMessage
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
@@ -35,6 +36,7 @@ import type { ILogger } from './logger'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
+	extractImageThumb,
 	generateThumbnail,
 	getAudioDuration,
 	getAudioWaveform,
@@ -109,6 +111,186 @@ export const generateLinkPreviewIfRequired = async (
 			logger?.warn({ trace: error.stack }, 'url generation failed')
 		}
 	}
+}
+
+/**
+ * Título neutro por defecto para los mensajes de producto y de canción.
+ * Port de Elaina (src/Utils/messages.js): allí el valor por defecto era su
+ * LIBRARY_NAME ('rexxhayanasi/elaina-baileys'); aquí no se anuncia la
+ * librería de origen.
+ */
+const DEFAULT_MESSAGE_TITLE = 'Baileys'
+
+const trimEmptyValues = <T extends Record<string, unknown>>(object: T): T => {
+	for (const key of Object.keys(object)) {
+		if (object[key] === undefined) {
+			delete object[key]
+		}
+	}
+
+	return object
+}
+
+/**
+ * Port de Elaina (src/Utils/messages.js): `songThumbnail`.
+ * externalAdReply quiere la portada como bytes jpeg, y una portada completa
+ * pesa demasiado para una miniatura, así que se reescala cuando hay una
+ * librería de imágenes y se pasa tal cual cuando no la hay.
+ */
+const songThumbnail = async (artwork: WAMediaUpload, width: number, logger?: ILogger) => {
+	const source = Buffer.isBuffer(artwork)
+		? artwork
+		: await toBuffer(await getStream(artwork).then(({ stream }) => stream))
+	try {
+		const { buffer } = await extractImageThumb(source, width)
+		return buffer
+	} catch (error: any) {
+		logger?.warn({ trace: error?.message }, 'could not downscale the song artwork, sending it whole')
+		return source
+	}
+}
+
+/**
+ * Port de Elaina (src/Utils/messages.js): `prepareLinkThumbnail`.
+ * Construye la miniatura de un link preview: una pequeña (`jpegThumbnail`)
+ * y, si `upload` es true, la de alta calidad subida al servidor de medios
+ * (`highQualityThumbnail`, con directPath/mediaKey/hashes/dimensiones).
+ * Sin librería de imágenes no se puede medir ni reescalar: la tarjeta se
+ * queda pequeña con la imagen original como miniatura.
+ */
+export const prepareLinkThumbnail = async (
+	image: WAMediaUpload,
+	options: MessageContentGenerationOptions,
+	{ thumbnailWidth = 640, upload = true }: { thumbnailWidth?: number; upload?: boolean } = {}
+): Promise<{
+	jpegThumbnail: Buffer
+	highQualityThumbnail?: {
+		directPath: string
+		mediaKey: Uint8Array
+		mediaKeyTimestamp: number
+		fileSha256: Buffer
+		fileEncSha256: Buffer
+		width?: number
+		height?: number
+	}
+}> => {
+	if (upload && typeof options?.upload !== 'function') {
+		throw new Boom('a large link thumbnail has to be uploaded, so this needs an upload function', {
+			statusCode: 400
+		})
+	}
+
+	const source = Buffer.isBuffer(image) ? image : await toBuffer(await getStream(image).then(({ stream }) => stream))
+	let full: Buffer
+	let width: number
+	let height: number
+	try {
+		const probe = await extractImageThumb(source, thumbnailWidth)
+		const original = probe.original
+		const originalWidth = original.width ?? thumbnailWidth
+		width = Math.min(thumbnailWidth, originalWidth)
+		height = Math.round(((original.height ?? originalWidth) * width) / originalWidth)
+		full = width === thumbnailWidth ? probe.buffer : (await extractImageThumb(source, width)).buffer
+	} catch (error: any) {
+		options.logger?.warn(
+			{ trace: error?.message },
+			'no image library could measure the link thumbnail, so the card stays small'
+		)
+		return { jpegThumbnail: source }
+	}
+
+	let jpegThumbnail: Buffer
+	try {
+		jpegThumbnail = (await extractImageThumb(source, Math.min(192, width))).buffer
+	} catch {
+		jpegThumbnail = full
+	}
+
+	if (!upload) {
+		return { jpegThumbnail }
+	}
+
+	const blob = await encryptedStream(full, 'thumbnail-link', {
+		logger: options.logger,
+		opts: options.options
+	})
+	let result: { directPath: string }
+	try {
+		result = await options.upload(blob.encFilePath, {
+			fileEncSha256B64: blob.fileEncSha256.toString('base64'),
+			mediaType: 'thumbnail-link',
+			timeoutMs: options.mediaUploadTimeoutMs
+		})
+	} finally {
+		fs.unlink(blob.encFilePath).catch(() => options.logger?.warn('failed to remove tmp file'))
+	}
+
+	return {
+		jpegThumbnail,
+		highQualityThumbnail: {
+			directPath: result.directPath,
+			mediaKey: blob.mediaKey,
+			mediaKeyTimestamp: unixTimestampSeconds(),
+			fileSha256: blob.fileSha256,
+			fileEncSha256: blob.fileEncSha256,
+			width,
+			height
+		}
+	}
+}
+
+/**
+ * Port de Elaina (src/Utils/messages.js): `getPollOptionHash`.
+ * Hash de una opción de encuesta con foto: sha256 del sha256 del nombre
+ * concatenado con el fileSha256 de la imagen en base64.
+ */
+export const getPollOptionHash = (optionName: string, fileSha256?: Uint8Array | Buffer | null) => {
+	const nameHash = createHash('sha256').update(String(optionName), 'utf-8').digest('hex')
+	const fileHash = fileSha256 ? Buffer.from(fileSha256).toString('base64') : ''
+	return createHash('sha256')
+		.update(nameHash + fileHash, 'utf-8')
+		.digest('hex')
+}
+
+/**
+ * Port de Elaina (src/Utils/messages.js): `prepareProductMessage`.
+ * Arma el `productMessage`: exige `businessOwnerJid`, sube la portada
+ * (de `message.image` o de `product.productImage`) y rellena los valores
+ * por defecto del producto (moneda IDR, precio 1000, título neutro) que el
+ * llamador puede sobreescribir en `message.product`.
+ */
+const prepareProductMessage = async (
+	message: {
+		product: WASendableProduct
+		businessOwnerJid?: string
+		body?: string
+		footer?: string
+		image?: WAMediaUpload
+	},
+	options: MessageContentGenerationOptions
+): Promise<proto.Message.IProductMessage> => {
+	if (!message.businessOwnerJid) {
+		throw new Boom('"businessOwnerJid" is missing from the content', { statusCode: 400 })
+	}
+
+	const { imageMessage } = await prepareWAMessageMedia(
+		{ image: message.image || message.product.productImage },
+		options
+	)
+
+	const content: proto.Message.IProductMessage = {
+		businessOwnerJid: message.businessOwnerJid,
+		body: message.body,
+		footer: message.footer,
+		product: {
+			currencyCode: 'IDR',
+			priceAmount1000: 1000,
+			title: DEFAULT_MESSAGE_TITLE,
+			...message.product,
+			productImage: imageMessage
+		}
+	}
+	return content
 }
 
 const assertColor = async (color: any) => {
@@ -714,6 +896,33 @@ export const generateWAMessageContent = async (
 			urlInfo = await generateLinkPreviewIfRequired(message.text, options.getUrlInfo, options.logger)
 		}
 
+		// Port de Elaina (bloque `text`): si el proveedor del link preview
+		// devolvió la URL de la miniatura original (sin miniatura en alta
+		// calidad), se construye aquí con prepareLinkThumbnail. El flag
+		// `generateHighQualityLinkPreview` lo desactiva; sin función de
+		// subida solo queda la miniatura pequeña. Un fallo de miniatura
+		// nunca rompe el envío del texto.
+		if (
+			urlInfo?.originalThumbnailUrl &&
+			!urlInfo.highQualityThumbnail &&
+			urlInfo.generateHighQualityLinkPreview !== false
+		) {
+			try {
+				urlInfo = {
+					...urlInfo,
+					...(await prepareLinkThumbnail({ url: urlInfo.originalThumbnailUrl }, options, {
+						thumbnailWidth: urlInfo.thumbnailWidth,
+						upload: typeof options.upload === 'function'
+					}))
+				}
+			} catch (error: any) {
+				options.logger?.warn(
+					{ trace: error?.message },
+					'could not build the high-quality link thumbnail, sending the text without it'
+				)
+			}
+		}
+
 		if (urlInfo) {
 			extContent.matchedText = urlInfo['matched-text']
 			extContent.jpegThumbnail = urlInfo.jpegThumbnail
@@ -828,14 +1037,7 @@ export const generateWAMessageContent = async (
 		const { videoMessage } = await prepareWAMessageMedia({ video: message.video }, options)
 		m.ptvMessage = videoMessage
 	} else if (hasNonNullishProperty(message, 'product')) {
-		const { imageMessage } = await prepareWAMessageMedia({ image: message.product.productImage }, options)
-		m.productMessage = WAProto.Message.ProductMessage.create({
-			...message,
-			product: {
-				...message.product,
-				productImage: imageMessage
-			}
-		})
+		m.productMessage = await prepareProductMessage(message, options)
 	} else if (hasNonNullishProperty(message, 'listReply')) {
 		m.listResponseMessage = { ...message.listReply }
 	} else if (hasNonNullishProperty(message, 'event')) {
@@ -879,13 +1081,45 @@ export const generateWAMessageContent = async (
 			messageSecret: message.poll.messageSecret || randomBytes(32)
 		}
 
+		let hasPollOptionImage = false
+		const pollOptions: proto.Message.PollCreationMessage.IOption[] = []
+		for (const value of message.poll.values) {
+			if (typeof value === 'string') {
+				pollOptions.push({ optionName: value })
+				continue
+			}
+
+			if (!value?.name) {
+				throw new Boom('Each photo poll option needs a name', { statusCode: 400 })
+			}
+
+			if (value.optionHash) {
+				hasPollOptionImage = true
+				pollOptions.push({ optionName: value.name, optionHash: value.optionHash })
+				continue
+			}
+
+			if (!value.image) {
+				pollOptions.push({ optionName: value.name })
+				continue
+			}
+
+			const prepared = await prepareWAMessageMedia({ image: value.image }, options)
+			hasPollOptionImage = true
+			pollOptions.push({
+				optionName: value.name,
+				optionHash: getPollOptionHash(value.name, prepared.imageMessage?.fileSha256)
+			})
+		}
+
 		const pollCreationMessage = {
 			name: message.poll.name,
 			selectableOptionsCount: message.poll.selectableCount,
-			options: message.poll.values.map(optionName => ({ optionName })),
+			options: pollOptions,
 			endTime: message.poll.endDate ? message.poll.endDate : undefined,
 			hideParticipantName: message.poll.hideVoter ?? false,
-			allowAddOption: message.poll.canAddOption ?? false
+			allowAddOption: message.poll.canAddOption ?? false,
+			...(hasPollOptionImage ? { pollContentType: proto.Message.PollContentType.IMAGE } : {})
 		}
 
 		if (message.poll.toAnnouncementGroup) {
@@ -931,6 +1165,49 @@ export const generateWAMessageContent = async (
 				trigger: 1,
 				limitSharingSettingTimestamp: Date.now(),
 				initiatedByMe: true
+			}
+		}
+	} else if (hasNonNullishProperty(message, 'song')) {
+		// Port de Elaina (bloque `song`): canción como audio con anuncio
+		// externo (portada, título, autor, URL). `mediaType` 1 = imagen.
+		const {
+			audio,
+			artwork,
+			title,
+			author,
+			url,
+			largeThumbnail = true,
+			thumbnailWidth = 640,
+			mediaType = 1,
+			...rest
+		} = message.song
+		if (!audio) {
+			throw new Boom('song needs audio', { statusCode: 400 })
+		}
+
+		const mimetype = rest.mimetype ?? 'audio/mpeg'
+		if (rest.ptt === true && !/opus/i.test(mimetype)) {
+			options.logger?.warn(
+				{ mimetype },
+				'ptt asks for a voice note but this is not opus, and nothing here transcodes it'
+			)
+		}
+
+		m = await prepareWAMessageMedia({ audio, ...rest, mimetype } as AnyMediaMessageContent, options)
+		const thumbnail = artwork ? await songThumbnail(artwork, thumbnailWidth, options.logger) : undefined
+		if (m.audioMessage) {
+			m.audioMessage.contextInfo = {
+				...m.audioMessage.contextInfo,
+				externalAdReply: trimEmptyValues({
+					title: title || DEFAULT_MESSAGE_TITLE,
+					body: author,
+					thumbnail,
+					mediaType: mediaType as proto.ContextInfo.ExternalAdReplyInfo.MediaType,
+					renderLargerThumbnail: !!largeThumbnail,
+					showAdAttribution: false,
+					sourceUrl: url,
+					mediaUrl: url
+				})
 			}
 		}
 	} else {
