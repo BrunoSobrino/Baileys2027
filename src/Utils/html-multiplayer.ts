@@ -56,6 +56,7 @@ export const htmlMultiplayerPrelude = (
 	if (typeof url !== 'string' || !url.startsWith('wss://')) {
 		throw new TypeError('htmlMultiplayerPrelude requires a wss:// url, since the page is not a secure context')
 	}
+
 	if (typeof room !== 'string' || room.trim() === '') {
 		throw new TypeError('htmlMultiplayerPrelude requires a non-empty room id')
 	}
@@ -142,5 +143,6 @@ export const withHtmlMultiplayer = (html: string, options: HtmlMultiplayerOption
 	if (typeof html !== 'string' || html.trim() === '') {
 		throw new TypeError('withHtmlMultiplayer requires an HTML string')
 	}
+
 	return htmlMultiplayerPrelude(options) + html
 }

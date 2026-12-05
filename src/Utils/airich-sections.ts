@@ -13,10 +13,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { AIRich } from './airich.js'
 import type { AIRichSection, AIRichSubmessage } from './airich.js'
-import { extractMessageContent, prepareWAMessageMedia } from './messages.js'
+import { AIRich } from './airich.js'
 import { checkHtmlApp } from './html-app.js'
+import { extractMessageContent, prepareWAMessageMedia } from './messages.js'
 
 // TODO: tipar con WASocket — ver ./airich.ts.
 type SocketClient = any
@@ -179,6 +179,7 @@ const trimEmpty = (object: Record<string, any>): Record<string, any> => {
 			delete object[key]
 		}
 	}
+
 	return object
 }
 
@@ -205,6 +206,7 @@ export const taskSection = ({ taskId, title = '', subtitle = '', status = TaskSt
 	if (!taskId) {
 		throw new TypeError('taskSection requires taskId, an empty id makes WhatsApp drop the item')
 	}
+
 	return AIRich.newLayout('Single', {
 		task_id: String(taskId),
 		title,
@@ -256,6 +258,7 @@ export const lockHeight = (height: number): string => {
 	if (!Number.isFinite(px) || px <= 0) {
 		throw new TypeError('height must be a positive number of pixels')
 	}
+
 	return (
 		'<style>html,body{margin:0;padding:0;height:' +
 		px +
@@ -279,10 +282,12 @@ export const dataUri = (bytes: Buffer | Uint8Array, mimetype: string): string =>
 	if (typeof mimetype !== 'string' || !mimetype.includes('/')) {
 		throw new TypeError('dataUri needs a mimetype like video/mp4')
 	}
+
 	const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
 	if (!buffer.length) {
 		throw new TypeError('dataUri needs a non-empty buffer')
 	}
+
 	return 'data:' + mimetype + ';base64,' + buffer.toString('base64')
 }
 
@@ -302,6 +307,7 @@ export const htmlMedia = (
 	if (!MEDIA_TAGS.has(tag)) {
 		throw new TypeError('htmlMedia tag must be one of ' + [...MEDIA_TAGS].join(', '))
 	}
+
 	if (typeof id !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(id)) {
 		throw new TypeError('htmlMedia id must start with a letter and stay alphanumeric')
 	}
@@ -359,21 +365,27 @@ export const scrollControls = ({
 	if (typeof target !== 'string' || target.trim() === '') {
 		throw new TypeError('scrollControls target must be a CSS selector')
 	}
+
 	if (!Number.isFinite(px) || px <= 0) {
 		throw new TypeError('scrollControls step must be a positive number of pixels')
 	}
+
 	if (!Number.isFinite(hold) || hold < 16) {
 		throw new TypeError('scrollControls holdMs must be at least 16')
 	}
+
 	if (!Number.isFinite(box) || box < 24) {
 		throw new TypeError('scrollControls size must be at least 24 pixels')
 	}
+
 	if (side !== 'right' && side !== 'left') {
 		throw new TypeError('scrollControls side must be "right" or "left"')
 	}
+
 	if (!Number.isFinite(edge) || edge < 0) {
 		throw new TypeError('scrollControls inset must not be negative')
 	}
+
 	return (
 		'<style>' +
 		'#__sc{position:fixed;' +
@@ -449,15 +461,19 @@ export const autoHeight = ({ min = 60, max = 900, settleMs = 120, maxReports = 2
 	if (!Number.isFinite(low) || low <= 0) {
 		throw new TypeError('autoHeight min must be a positive number of pixels')
 	}
+
 	if (!Number.isFinite(high) || high <= low) {
 		throw new TypeError('autoHeight max must be greater than min')
 	}
+
 	if (!Number.isFinite(wait) || wait < 0) {
 		throw new TypeError('autoHeight settleMs must not be negative')
 	}
+
 	if (!Number.isFinite(cap) || cap < 1) {
 		throw new TypeError('autoHeight maxReports must be at least 1')
 	}
+
 	return (
 		'<style>html,body{margin:0;padding:0}</style>' +
 		'<script>(function(){' +
@@ -498,12 +514,15 @@ export const htmlSection = (
 	if (typeof html !== 'string' || html.trim() === '') {
 		throw new TypeError('htmlSection requires a non-empty HTML string')
 	}
+
 	if (!Array.isArray(trustedSources)) {
 		throw new TypeError('htmlSection trustedSources must be an array of strings')
 	}
+
 	if (typeof typename !== 'string' || typename.trim() === '') {
 		throw new TypeError('htmlSection typename must be a non-empty string')
 	}
+
 	return AIRich.newLayout('Single', {
 		payload: height === undefined ? html : lockHeight(height) + html,
 		trusted_sources: trustedSources.map(String),
@@ -532,9 +551,11 @@ export const sendHtmlApp = async (
 	if (!sock) {
 		throw new TypeError('sendHtmlApp requires a socket as the first argument')
 	}
+
 	if (!jid) {
 		throw new TypeError('sendHtmlApp requires a target jid')
 	}
+
 	if (auto && height !== undefined) {
 		throw new TypeError('sendHtmlApp takes either height or autoHeight, not both')
 	}
@@ -552,10 +573,12 @@ export const sendHtmlApp = async (
 		if (!report.ok && guard === true) {
 			throw new TypeError('this html app will not behave in the WebView:\n  ' + report.problems.join('\n  '))
 		}
+
 		if (guard === 'warn') {
 			for (const problem of report.problems) {
 				sock.logger?.warn({ jid }, 'html app: ' + problem)
 			}
+
 			for (const warning of report.warnings) {
 				sock.logger?.warn({ jid }, 'html app: ' + warning)
 			}
@@ -588,16 +611,20 @@ export const sendHtmlDocument = async (
 	if (!sock) {
 		throw new TypeError('sendHtmlDocument requires a socket as the first argument')
 	}
+
 	if (!jid) {
 		throw new TypeError('sendHtmlDocument requires a target jid')
 	}
+
 	if (typeof html !== 'string' || html.trim() === '') {
 		throw new TypeError('sendHtmlDocument requires a non-empty HTML string')
 	}
+
 	const name = String(fileName)
 	if (!/\.html?$/i.test(name)) {
 		throw new TypeError('sendHtmlDocument fileName must end with .html or .htm')
 	}
+
 	return sock.sendMessage(jid, {
 		document: Buffer.from(html, 'utf-8'),
 		mimetype: HTML_MIME_TYPE,
@@ -616,6 +643,7 @@ const fileArtifact =
 		if (typeof url !== 'string' || url.trim() === '') {
 			throw new TypeError('a file section requires a non-empty url')
 		}
+
 		return AIRich.newLayout(
 			'Single',
 			trimEmpty({
@@ -644,6 +672,7 @@ export const botMediaMetadata = (documentMessage: any): Record<string, any> => {
 	if (!documentMessage) {
 		throw new TypeError('botMediaMetadata requires a prepared document message')
 	}
+
 	return trimEmpty({
 		fileSha256: b64(documentMessage.fileSha256),
 		mediaKey: b64(documentMessage.mediaKey),
@@ -662,6 +691,7 @@ export const prepareFileArtifact = async (
 	if (!sock) {
 		throw new TypeError('prepareFileArtifact requires a socket as the first argument')
 	}
+
 	const body = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content
 	if (!Buffer.isBuffer(body) && !(body instanceof Uint8Array)) {
 		throw new TypeError('prepareFileArtifact content must be a string or a buffer')
@@ -711,6 +741,7 @@ export const sendHtmlArtifact = async (
 	if (title) {
 		rich.setTitle(title)
 	}
+
 	rich.setBotMetadata({ unifiedResponseMutation: { mediaDetailsMetadataList: [artifact.mediaDetails] } })
 	rich._addContent(artifact.section, label ? { messageType: 2, messageText: String(label) } : undefined, {})
 
@@ -724,14 +755,17 @@ export const botSourcesMetadata = (sources: any[]): Record<string, any> => {
 	if (!Array.isArray(sources) || sources.length === 0) {
 		throw new TypeError('botSourcesMetadata requires a non-empty array of sources')
 	}
+
 	return {
 		sources: sources.map((source, index) => {
 			if (!source || typeof source !== 'object' || Array.isArray(source)) {
 				throw new TypeError('each source must be a plain object')
 			}
+
 			if (!source.url) {
 				throw new TypeError('each source requires a url')
 			}
+
 			return trimEmpty({
 				provider: source.provider ?? SourceProvider.OTHER,
 				sourceProviderUrl: String(source.url),
@@ -817,9 +851,11 @@ const readTypename = (label: string, value: any): string | undefined => {
 	if (value === undefined) {
 		return undefined
 	}
+
 	if (typeof value !== 'string' || value.trim() === '') {
 		throw new TypeError(label + ' typename must be a non-empty string')
 	}
+
 	return value
 }
 
@@ -827,6 +863,7 @@ export const embeddedTab = ({ id, header, tabHeader, sections = [], typename }: 
 	if (!Array.isArray(sections)) {
 		throw new TypeError('embeddedTab sections must be an array of sections')
 	}
+
 	return trimEmpty({
 		__typename: readTypename('embeddedTab', typename),
 		id: id ?? randomUUID(),
@@ -843,6 +880,7 @@ export const embeddedTabbedContent = (
 	if (!Array.isArray(tabs)) {
 		throw new TypeError('embeddedTabbedContent tabs must be an array of tabs')
 	}
+
 	return { __typename: readTypename('embeddedTabbedContent', typename), tabs }
 }
 
@@ -874,9 +912,11 @@ export const embeddedScreen = ({
 	if (content !== undefined && !Array.isArray(content)) {
 		throw new TypeError('embeddedScreen content must be an array of sections')
 	}
+
 	if (tabs !== undefined && !Array.isArray(tabs)) {
 		throw new TypeError('embeddedScreen tabs must be an array of tabs')
 	}
+
 	for (const [name, value] of [
 		['artifacts', artifacts],
 		['steps', steps],
@@ -887,10 +927,12 @@ export const embeddedScreen = ({
 			throw new TypeError('embeddedScreen ' + name + ' must be an array')
 		}
 	}
+
 	const entries = content === undefined ? [] : [...content]
 	if (tabs !== undefined) {
 		entries.push(embeddedTabbedContent(tabs, { typename: tabsTypename ?? EMBEDDED_SCREEN_TABBED_TYPENAME }))
 	}
+
 	return trimEmpty({
 		__typename: readTypename('embeddedScreen', typename),
 		id: id ?? randomUUID(),
@@ -911,11 +953,13 @@ export const readEmbeddedTabs = (screen: any): any[] => {
 	if (Array.isArray(screen?.tabs)) {
 		tabs.push(...screen.tabs)
 	}
+
 	for (const entry of Array.isArray(screen?.content) ? screen.content : []) {
 		if (Array.isArray(entry?.tabs)) {
 			tabs.push(...entry.tabs)
 		}
 	}
+
 	return tabs
 }
 
@@ -926,15 +970,18 @@ export const readEmbeddedSections = (screen: any): any[] => {
 			sections.push(entry)
 			continue
 		}
+
 		for (const section of Array.isArray(entry?.sections) ? entry.sections : []) {
 			sections.push(section)
 		}
 	}
+
 	for (const tab of readEmbeddedTabs(screen)) {
 		for (const section of Array.isArray(tab?.sections) ? tab.sections : []) {
 			sections.push(section)
 		}
 	}
+
 	return sections
 }
 
@@ -944,6 +991,7 @@ export const footerActionSection = (actionType: string, { buttonText = '', url }
 	) {
 		throw new TypeError('footerActionSection actionType must be one of ' + Object.values(FooterActionType).join(', '))
 	}
+
 	return AIRich.newLayout('Single', {
 		cta_text: String(buttonText),
 		cta_type: actionType,
@@ -978,6 +1026,7 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 		if (typeof previewUrl !== 'string' || previewUrl.trim() === '') {
 			throw new TypeError('inline_image requires a previewUrl')
 		}
+
 		return {
 			messageType: AI_RICH_SUBMESSAGE_INLINE_IMAGE,
 			imageMetadata: trimEmpty({
@@ -996,6 +1045,7 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 		if (!Array.isArray(rows) || rows.length === 0) {
 			throw new TypeError('table requires a non-empty rows array')
 		}
+
 		return {
 			messageType: AI_RICH_SUBMESSAGE_TABLE,
 			tableMetadata: trimEmpty({
@@ -1008,6 +1058,7 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 		if (!Array.isArray(items) || items.length === 0) {
 			throw new TypeError('content_items requires a non-empty items array')
 		}
+
 		return {
 			messageType: AI_RICH_SUBMESSAGE_CONTENT_ITEMS,
 			contentItemsMetadata: { ...rest, items }
@@ -1018,6 +1069,7 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 		if (!gridImageUrl && urls.length === 0) {
 			throw new TypeError('grid_image requires gridImageUrl or imageUrls')
 		}
+
 		return {
 			messageType: AI_RICH_SUBMESSAGE_GRID_IMAGE,
 			gridImageMetadata: trimEmpty({ gridImageUrl, imageUrls: urls.length ? urls : undefined })
@@ -1027,15 +1079,20 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 		if (!Array.isArray(blocks) || blocks.length === 0) {
 			throw new TypeError('code requires a non-empty blocks array')
 		}
+
 		return {
 			messageType: AI_RICH_SUBMESSAGE_CODE,
 			codeMetadata: trimEmpty({
 				codeLanguage: language,
 				codeBlocks: blocks.map((block: any) => {
-					if (typeof block === 'string') return { codeContent: block }
+					if (typeof block === 'string') {
+						return { codeContent: block }
+					}
+
 					if (!block || typeof block !== 'object') {
 						throw new TypeError('code blocks must be strings or objects')
 					}
+
 					return trimEmpty({ highlightType: block.highlightType, codeContent: block.codeContent ?? block.content })
 				})
 			})
@@ -1061,6 +1118,7 @@ const AI_RICH_SUBMESSAGE_FACTORIES: Record<string, (payload?: any) => AIRichSubm
 		if ((typeof text !== 'string' || text === '') && list.length === 0) {
 			throw new TypeError('latex requires text or a non-empty expressions array')
 		}
+
 		return {
 			messageType: AI_RICH_SUBMESSAGE_LATEX,
 			latexMetadata: trimEmpty({ text, expressions: list.length ? list : undefined })
@@ -1129,9 +1187,11 @@ export const sendAIRichMessage = async (
 	if (!sock) {
 		throw new TypeError('sendAIRichMessage requires a socket as the first argument')
 	}
+
 	if (!jid) {
 		throw new TypeError('sendAIRichMessage requires a target jid')
 	}
+
 	if (nativeFlow !== undefined) {
 		throw new TypeError(
 			'sendAIRichMessage nativeFlow is not supported in this port: it needs a Bloks section (bloksSection), which was deliberately omitted'
@@ -1145,13 +1205,16 @@ export const sendAIRichMessage = async (
 		rich.addSection(AIRichMessage.textSection(text))
 		sectionCount += 1
 	}
+
 	for (const section of sections) {
 		rich.addSection(section)
 		sectionCount += 1
 	}
+
 	for (const submessage of submessages) {
 		rich.addSubmessage(submessage)
 	}
+
 	if (sectionCount === 0 && !submessages.length) {
 		throw new TypeError('sendAIRichMessage needs at least one section, text, nativeFlow, or submessage')
 	}
@@ -1176,14 +1239,18 @@ export const collectTypenames = (root: any, { limit = 20000 }: any = {}): string
 					stack.push(entry)
 				}
 			}
+
 			continue
 		}
+
 		if (!node || typeof node !== 'object') {
 			continue
 		}
+
 		if (typeof node.__typename === 'string' && node.__typename) {
 			found.add(node.__typename)
 		}
+
 		for (const value of Object.values(node)) {
 			if (value && typeof value === 'object') {
 				stack.push(value)
@@ -1221,8 +1288,14 @@ export const decodeAIRich = (msg: any): any => {
 
 	const readPrimitives = (section: any): any[] => {
 		const view = section?.view_model
-		if (Array.isArray(view?.primitives)) return view.primitives
-		if (view?.primitive) return [view.primitive]
+		if (Array.isArray(view?.primitives)) {
+			return view.primitives
+		}
+
+		if (view?.primitive) {
+			return [view.primitive]
+		}
+
 		return []
 	}
 
@@ -1264,12 +1337,15 @@ const readPrimitiveText = (primitive: any): string => {
 	if (!primitive || typeof primitive !== 'object') {
 		return ''
 	}
+
 	if (typeof primitive.text === 'string') {
 		return primitive.text
 	}
+
 	if (typeof primitive.title === 'string') {
 		return primitive.title
 	}
+
 	return ''
 }
 
@@ -1298,13 +1374,17 @@ export const readRichMessage = (msg: any): any => {
 		} catch {
 			params = null
 		}
+
 		return { name: button?.name ?? '', params }
 	})
 
 	const sectionPrimitives = (sections: any[]): any[] =>
 		sections.flatMap(section => {
 			const view = section?.view_model
-			if (Array.isArray(view?.primitives)) return view.primitives
+			if (Array.isArray(view?.primitives)) {
+				return view.primitives
+			}
+
 			return view?.primitive ? [view.primitive] : []
 		})
 

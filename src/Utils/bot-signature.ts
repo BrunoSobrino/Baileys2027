@@ -20,7 +20,7 @@
  * Sin dependencias externas: solo `node:crypto` (built-in).
  */
 
-import { X509Certificate, verify as cryptoVerify } from 'node:crypto'
+import { verify as cryptoVerify, X509Certificate } from 'node:crypto'
 
 export const BOT_SIGNATURE_VERSION = '1'
 export const BOT_SIGNATURE_USE_CASE_WA_BOT_MSG = 1
@@ -65,6 +65,7 @@ export const loadBotSignatureRoot = (): X509Certificate => {
 	if (!rootCertificate) {
 		rootCertificate = new X509Certificate(BOT_SIGNATURE_ROOT_CERTIFICATE)
 	}
+
 	return rootCertificate
 }
 
@@ -89,10 +90,12 @@ export const isParsableCertificateChain = (chain: unknown): boolean => {
 	if (!Array.isArray(chain) || !chain.length) {
 		return false
 	}
+
 	try {
 		for (const entry of chain) {
 			new X509Certificate(Buffer.from(entry as Uint8Array))
 		}
+
 		return true
 	} catch {
 		return false
@@ -134,18 +137,23 @@ export const verifyBotSignature = ({
 	if (!proof) {
 		return failed('no WA_BOT_MSG proof')
 	}
+
 	if (Number(proof.version) !== 1) {
 		return failed(`unsupported signature version ${proof.version}`)
 	}
+
 	if (!proof.signature?.length) {
 		return failed('proof carries no signature')
 	}
+
 	if (!proof.certificateChain?.length) {
 		return failed('empty certificate chain')
 	}
+
 	if (!unifiedResponseBytes?.length) {
 		return failed('no unified response bytes to verify')
 	}
+
 	const botFbid = String(botJid ?? '').split('@')[0]
 	if (!botFbid) {
 		return failed('no bot jid, the fbid is part of the signed payload')
@@ -162,6 +170,7 @@ export const verifyBotSignature = ({
 	if (!leaf) {
 		return failed('empty certificate chain')
 	}
+
 	if (!validAt(leaf, at)) {
 		return failed('leaf certificate is outside its validity window')
 	}
@@ -173,15 +182,18 @@ export const verifyBotSignature = ({
 		if (!subject || !issuer) {
 			return failed(`chain broken at position ${index}`)
 		}
+
 		if (!validAt(issuer, at)) {
 			return failed(`issuer at position ${index + 1} is outside its validity window`)
 		}
+
 		let ok = false
 		try {
 			ok = subject.verify(issuer.publicKey)
 		} catch (error) {
 			return failed(`chain verification threw at position ${index}: ${(error as Error).message}`)
 		}
+
 		if (!ok) {
 			return failed(`chain broken at position ${index}`)
 		}
@@ -194,5 +206,6 @@ export const verifyBotSignature = ({
 	} catch (error) {
 		return failed(`signature verification threw: ${(error as Error).message}`)
 	}
+
 	return ok ? { status: 'passed' } : failed('signature does not match the unified response bytes')
 }

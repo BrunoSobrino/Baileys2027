@@ -122,6 +122,7 @@ export const checkHtmlApp = (
 			'a WebSocket on something other than wss:// — the page is not a secure context, and a cleartext ws:// endpoint sends the room and every move in the open'
 		)
 	}
+
 	if ((socket || peer) && !hasVisibilityGuard(source)) {
 		warnings.push(
 			'a live connection with nothing closing it — the bubble outlives the screen, so close or pause the socket on visibilitychange'

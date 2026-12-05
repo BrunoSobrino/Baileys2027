@@ -24,11 +24,11 @@
  *   ./bot-signature.ts (se porta en paralelo).
  */
 
+import type { MessageGenerationOptionsFromContent, WAMessage, WAMessageContent } from '../Types'
 import { AIRich } from './airich.js'
 import { AddonActionType } from './airich-sections.js'
-import type { MessageGenerationOptionsFromContent, WAMessage, WAMessageContent } from '../Types'
-import { generateWAMessageFromContent } from './messages.js'
 import { BOT_SIGNATURE_USE_CASE_WA_BOT_MSG, verifyBotSignature } from './bot-signature.js'
+import { generateWAMessageFromContent } from './messages.js'
 
 // TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
 // compile mientras se integra con el tipo WASocket del repo.
@@ -264,6 +264,7 @@ const trimEmpty = (object: Record<string, any>): Record<string, any> => {
 			delete object[key]
 		}
 	}
+
 	return object
 }
 
@@ -297,6 +298,7 @@ export const customSection = (
 	if (typeof typename !== 'string' || !typename) {
 		throw new TypeError('customSection needs a __typename, that is the only thing the client dispatches on')
 	}
+
 	return AIRich.newLayout(layout, typed(typename, fields)) as MetaAISection
 }
 
@@ -527,6 +529,7 @@ export const sportsSection = (
 	if (!gameId) {
 		throw new TypeError('sportsSection requires gameId, the widget is keyed on it')
 	}
+
 	return AIRich.newLayout(
 		'Single',
 		typed('GenAISportsWidgetPrimitive', {
@@ -651,6 +654,7 @@ export const reminderSection = (
 	if (!reminderId) {
 		throw new TypeError('reminderSection requires reminderId')
 	}
+
 	return AIRich.newLayout(
 		'Single',
 		typed('GenAIReminderPrimitive', {
@@ -1470,11 +1474,13 @@ export const addonActionSection = (
 	if (!Object.values(AddonActionType).includes(actionType)) {
 		throw new TypeError('addonActionSection actionType must be one of ' + Object.values(AddonActionType).join(', '))
 	}
+
 	if (!Array.isArray(primitives) || primitives.length === 0) {
 		throw new TypeError(
 			'addonActionSection needs at least one overlay button primitive; an empty AddonAction overlay force-closes the recipient'
 		)
 	}
+
 	for (const primitive of primitives) {
 		if (primitive && ADDON_ACTION_UNSUPPORTED_PRIMITIVES.includes(primitive.__typename)) {
 			throw new TypeError(
@@ -1484,6 +1490,7 @@ export const addonActionSection = (
 			)
 		}
 	}
+
 	return layoutSection('AddonAction', primitives, { addon_action_type: actionType, addon_action_alignment: alignment })
 }
 
@@ -1748,12 +1755,15 @@ const toBytes = (value: any): Buffer | undefined => {
 	if (value === undefined || value === null) {
 		return undefined
 	}
+
 	if (Buffer.isBuffer(value)) {
 		return Buffer.from(value)
 	}
+
 	if (value instanceof Uint8Array) {
 		return Buffer.from(value)
 	}
+
 	return Buffer.from(String(value), 'base64')
 }
 
@@ -1764,6 +1774,7 @@ const richResponseOf = (msg: any): { message: any; richResponseMessage: any } =>
 	if (!message) {
 		return { message: undefined, richResponseMessage: undefined }
 	}
+
 	const inner = message.botForwardedMessage?.message ?? message.botForwardedMessage ?? message
 	return { message, richResponseMessage: inner?.richResponseMessage }
 }
@@ -1779,6 +1790,7 @@ export const readSignedRichResponse = (msg: any): SignedRichResponse | null => {
 	if (!richResponseMessage) {
 		return null
 	}
+
 	const botMetadata = message.messageContextInfo?.botMetadata
 	const proofs = botMetadata?.verificationMetadata?.proofs ?? []
 	const proof = proofs.find((item: any) => Number(item?.useCase) === BOT_SIGNATURE_USE_CASE_WA_BOT_MSG)
@@ -1806,6 +1818,7 @@ export const verifyRichResponseSignature = (
 	if (!signed) {
 		return { status: 'failed', reason: 'not a rich response' }
 	}
+
 	return verifyBotSignature({
 		botJid: signed.botJid,
 		unifiedResponseBytes: signed.unifiedResponseBytes,
@@ -1838,6 +1851,7 @@ export const forwardRichResponse = async (
 	if (!signed) {
 		throw new TypeError('forwardRichResponse needs a message carrying a richResponseMessage')
 	}
+
 	const { richResponseMessage, botMetadata } = signed
 	const relayed: Record<string, any> = {
 		...structuredClone(richResponseMessage),

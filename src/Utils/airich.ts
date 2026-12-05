@@ -67,13 +67,12 @@
  */
 
 import * as crypto from 'node:crypto'
-import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { PassThrough, Readable } from 'node:stream'
-import { generateWAMessageFromContent, prepareWAMessageMedia } from './messages.js'
-import { generateMessageIDV2 } from './generics.js'
-import { isParsableCertificateChain, verifyBotSignature } from './bot-signature.js'
 import type { MessageGenerationOptions, WAMessageContent } from '../Types'
+import { isParsableCertificateChain, verifyBotSignature } from './bot-signature.js'
+import { generateMessageIDV2 } from './generics.js'
+import { generateWAMessageFromContent, prepareWAMessageMedia } from './messages.js'
 
 // verifyBotSignature is not used by AIRich itself; it is re-exported here
 // so consumers of this module (and ./metaai.ts) have a single entry point
@@ -126,7 +125,10 @@ export const MESSAGE_BUILDER_VERSION = VERSION
 
 const clone = <T>(value: T): T => {
 	const sc = (globalThis as any).structuredClone
-	if (typeof sc === 'function') return sc(value)
+	if (typeof sc === 'function') {
+		return sc(value)
+	}
+
 	return JSON.parse(JSON.stringify(value))
 }
 
@@ -157,7 +159,7 @@ export function extractIE(
 	}
 
 	const createIE = (type: string, ie: any): any => {
-		if (type == 'hyperlink') {
+		if (type === 'hyperlink') {
 			return {
 				key: ie.key,
 				metadata: {
@@ -169,7 +171,7 @@ export function extractIE(
 			}
 		}
 
-		if (type == 'deeplink') {
+		if (type === 'deeplink') {
 			return {
 				key: ie.key,
 				metadata: {
@@ -180,7 +182,7 @@ export function extractIE(
 			}
 		}
 
-		if (type == 'citation') {
+		if (type === 'citation') {
 			return {
 				key: ie.key,
 				metadata: {
@@ -194,7 +196,7 @@ export function extractIE(
 			}
 		}
 
-		if (type == 'latex') {
+		if (type === 'latex') {
 			return {
 				key: ie.key,
 				metadata: {
@@ -223,26 +225,34 @@ export function extractIE(
 	const stack: number[] = []
 
 	for (let i = 0; i < text.length; i++) {
-		if (text[i] == '[' && text[i - 1] != '\\') {
+		if (text[i] === '[' && text[i - 1] !== '\\') {
 			stack.push(i)
-		} else if (text[i] == ']' && (text[i + 1] == '(' || text[i + 1] == '<')) {
+		} else if (text[i] === ']' && (text[i + 1] === '(' || text[i + 1] === '<')) {
 			const start = stack.pop()
 
-			if (start == null) continue
+			if (start === null || start === undefined) {
+				continue
+			}
 
 			const open = text[i + 1]
-			const close = open == '(' ? ')' : '>'
-			const type = open == '(' ? 'link' : 'latex'
+			const close = open === '(' ? ')' : '>'
+			const type = open === '(' ? 'link' : 'latex'
 			let end = i + 2
 			let depth = 1
 
 			while (end < text.length && depth) {
-				if (text[end] == open && text[end - 1] != '\\') depth++
-				else if (text[end] == close && text[end - 1] != '\\') depth--
+				if (text[end] === open && text[end - 1] !== '\\') {
+					depth++
+				} else if (text[end] === close && text[end - 1] !== '\\') {
+					depth--
+				}
+
 				end++
 			}
 
-			if (depth) continue
+			if (depth) {
+				continue
+			}
 
 			const raw = text.slice(start + 1, i).trim()
 			let url = text.slice(i + 2, end - 1).trim()
@@ -251,8 +261,10 @@ export function extractIE(
 			let tag: string | undefined
 			let data: any
 
-			if (type == 'latex') {
-				if (!latex) continue
+			if (type === 'latex') {
+				if (!latex) {
+					continue
+				}
 
 				const [txt = '', width = null, height = null, font_height = null, padding = null] = raw.split('|')
 
@@ -278,7 +290,9 @@ export function extractIE(
 					url = url.slice(1)
 				}
 
-				if (isDeeplink ? !deeplink : !hyperlink) continue
+				if (isDeeplink ? !deeplink : !hyperlink) {
+					continue
+				}
 
 				if (isDeeplink) {
 					key = `\u004E\u0049\u0058\u0045\u004C_DEEPLINK_${deeplink_index++}`
@@ -313,7 +327,9 @@ export function extractIE(
 					}
 				}
 			} else {
-				if (!citation) continue
+				if (!citation) {
+					continue
+				}
 
 				key = `\u004E\u0049\u0058\u0045\u004C_CITATION_${citation_index - 1}`
 				tag = `{{${key}}}${url}{{/${key}}}`
@@ -358,12 +374,19 @@ export async function waitAllPromises(input: any): Promise<any> {
 	const isObject = (v: any): boolean => v && typeof v === 'object'
 
 	const deep = async (v: any): Promise<any> => {
-		if (isPromise(v)) return deep(await v)
-		if (Array.isArray(v)) return Promise.all(v.map(deep))
+		if (isPromise(v)) {
+			return deep(await v)
+		}
+
+		if (Array.isArray(v)) {
+			return Promise.all(v.map(deep))
+		}
+
 		if (isObject(v)) {
 			const entries = await Promise.all(Object.entries(v).map(async ([k, val]) => [k, await deep(val)]))
 			return Object.fromEntries(entries)
 		}
+
 		return v
 	}
 
@@ -455,12 +478,14 @@ export class Toolkit {
 					': the source could not be read, check the url or file path'
 			)
 		}
+
 		const sharp = await loadSharp()
 		if (!sharp) {
 			throw new Error(
 				'Toolkit.resize needs the optional "sharp" package, which is not installed; install sharp or avoid resize'
 			)
 		}
+
 		return await sharp(buffer)
 			.resize(x, y, {
 				fit,
@@ -477,21 +502,33 @@ export class Toolkit {
 
 	static async fetchBuffer(url: any, options: any = {}, { silent = true }: { silent?: boolean } = {}): Promise<Buffer> {
 		try {
-			if (Buffer.isBuffer(url)) return url
+			if (Buffer.isBuffer(url)) {
+				return url
+			}
+
 			if (typeof url === 'string' && !/^(https?|data):/.test(url)) {
 				return await readFile(url)
 			}
+
 			const response = await fetch(url, options)
-			if (!response.ok) throw Error(`HTTP ${response.status}`)
+			if (!response.ok) {
+				throw Error(`HTTP ${response.status}`)
+			}
+
 			return Buffer.from(await response.arrayBuffer())
 		} catch (error) {
-			if (silent) return Buffer.alloc(0)
+			if (silent) {
+				return Buffer.alloc(0)
+			}
+
 			throw error
 		}
 	}
 
 	static async toUrl(_client: SocketClient, path: any, mediaType: string = 'document'): Promise<any> {
-		if (!path) throw new Error('Url or buffer needed')
+		if (!path) {
+			throw new Error('Url or buffer needed')
+		}
 
 		const media: any = await prepareWAMessageMedia(
 			{
@@ -538,13 +575,17 @@ export class Toolkit {
 				if (resolveWAUrl) {
 					media = await Toolkit.fetchBuffer(media, {}, { silent: true })
 				} else if (!resolveUrl) {
-					if (result === 'url') return media
+					if (result === 'url') {
+						return media
+					}
 
 					media = await Toolkit.fetchBuffer(media, {}, { silent: true })
 				}
 			} else {
 				if (!resolveUrl) {
-					if (result === 'url') return media
+					if (result === 'url') {
+						return media
+					}
 
 					media = await Toolkit.fetchBuffer(media, {}, { silent: true })
 				} else {
@@ -583,7 +624,10 @@ export class Toolkit {
 	static getMp4Duration(buffer: Buffer, { silent = true }: { silent?: boolean } = {}): number {
 		try {
 			if (!Buffer.isBuffer(buffer) || buffer.length < 8) {
-				if (silent) return 0
+				if (silent) {
+					return 0
+				}
+
 				throw new Error('Invalid buffer')
 			}
 
@@ -593,68 +637,104 @@ export class Toolkit {
 				const size = buffer.readUInt32BE(offset)
 
 				if (size < 8 || offset + size > buffer.length) {
-					if (silent) return 0
+					if (silent) {
+						return 0
+					}
+
 					throw new Error('Invalid atom size')
 				}
 
 				const type = buffer.toString('ascii', offset + 4, offset + 8)
 
 				if (type === 'moov') {
-					let moovOffset = offset + 8
-					const moovEnd = offset + size
+					const duration = Toolkit.scanMoovForDuration(buffer, offset + 8, offset + size, silent)
 
-					while (moovOffset < moovEnd - 8) {
-						const childSize = buffer.readUInt32BE(moovOffset)
-
-						if (childSize < 8 || moovOffset + childSize > moovEnd) {
-							if (silent) return 0
-							throw new Error('Invalid child atom size')
-						}
-
-						const childType = buffer.toString('ascii', moovOffset + 4, moovOffset + 8)
-
-						if (childType === 'mvhd') {
-							const version = buffer.readUInt8(moovOffset + 8)
-
-							if (version === 0) {
-								const timescale = buffer.readUInt32BE(moovOffset + 20)
-								const duration = buffer.readUInt32BE(moovOffset + 24)
-
-								if (!timescale) {
-									if (silent) return 0
-									throw new Error('Invalid timescale')
-								}
-
-								return duration / timescale
-							}
-
-							if (version === 1) {
-								const timescale = buffer.readUInt32BE(moovOffset + 32)
-								const duration = Number(buffer.readBigUInt64BE(moovOffset + 36))
-
-								if (!timescale) {
-									if (silent) return 0
-									throw new Error('Invalid timescale')
-								}
-
-								return duration / timescale
-							}
-						}
-
-						moovOffset += childSize
+					if (duration !== null) {
+						return duration
 					}
 				}
 
 				offset += size
 			}
 
-			if (silent) return 0
+			if (silent) {
+				return 0
+			}
 
 			throw new Error('No mvhd found!')
 		} catch (err) {
-			if (silent) return 0
+			if (silent) {
+				return 0
+			}
+
 			throw err
 		}
+	}
+
+	static scanMoovForDuration(buffer: Buffer, moovOffset: number, moovEnd: number, silent: boolean): number | null {
+		let offset = moovOffset
+
+		while (offset < moovEnd - 8) {
+			const childSize = buffer.readUInt32BE(offset)
+
+			if (childSize < 8 || offset + childSize > moovEnd) {
+				if (silent) {
+					return 0
+				}
+
+				throw new Error('Invalid child atom size')
+			}
+
+			const childType = buffer.toString('ascii', offset + 4, offset + 8)
+
+			if (childType === 'mvhd') {
+				const duration = Toolkit.readMvhdDuration(buffer, offset, silent)
+
+				if (duration !== null) {
+					return duration
+				}
+			}
+
+			offset += childSize
+		}
+
+		return null
+	}
+
+	static readMvhdDuration(buffer: Buffer, offset: number, silent: boolean): number | null {
+		const version = buffer.readUInt8(offset + 8)
+
+		if (version === 0) {
+			const timescale = buffer.readUInt32BE(offset + 20)
+			const duration = buffer.readUInt32BE(offset + 24)
+
+			if (!timescale) {
+				if (silent) {
+					return 0
+				}
+
+				throw new Error('Invalid timescale')
+			}
+
+			return duration / timescale
+		}
+
+		if (version === 1) {
+			const timescale = buffer.readUInt32BE(offset + 32)
+			const duration = Number(buffer.readBigUInt64BE(offset + 36))
+
+			if (!timescale) {
+				if (silent) {
+					return 0
+				}
+
+				throw new Error('Invalid timescale')
+			}
+
+			return duration / timescale
+		}
+
+		return null
 	}
 
 	static getMp4Preview(
@@ -666,6 +746,7 @@ export class Toolkit {
 				if (silent) {
 					return resolve(result === 'base64' ? '' : Buffer.alloc(0))
 				}
+
 				return reject(err)
 			}
 
@@ -714,6 +795,7 @@ export class Toolkit {
 								)
 							)
 						}
+
 						ffmpeg(inputStream)
 							.outputOptions([`-ss ${time}`, '-vframes 1', '-vcodec png', '-f image2pipe'])
 							.on('error', (err: any) => fail(new Error(`ffmpeg error: ${err.message}`)))
@@ -745,6 +827,7 @@ export class AIRichBaseBuilder {
 		if (typeof title !== 'string') {
 			throw new TypeError('Title must be a string')
 		}
+
 		this._title = title
 		return this
 	}
@@ -753,6 +836,7 @@ export class AIRichBaseBuilder {
 		if (typeof subtitle !== 'string') {
 			throw new TypeError('Subtitle must be a string')
 		}
+
 		this._subtitle = subtitle
 		return this
 	}
@@ -761,6 +845,7 @@ export class AIRichBaseBuilder {
 		if (typeof body !== 'string') {
 			throw new TypeError('Body must be a string')
 		}
+
 		this._body = body
 		return this
 	}
@@ -769,6 +854,7 @@ export class AIRichBaseBuilder {
 		if (typeof footer !== 'string') {
 			throw new TypeError('Footer must be a string')
 		}
+
 		this._footer = footer
 		return this
 	}
@@ -855,6 +941,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (!screen || typeof screen !== 'object' || Array.isArray(screen)) {
 			throw new ContentValidationError('Embedded screens must be plain objects')
 		}
+
 		this._embeddedScreens.push(screen)
 		return this._dropSignature()
 	}
@@ -863,6 +950,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (!extra || typeof extra !== 'object' || Array.isArray(extra)) {
 			throw new ContentValidationError('Bot metadata must be a plain object')
 		}
+
 		this._botMetadataExtra = { ...this._botMetadataExtra, ...extra }
 		return this
 	}
@@ -871,6 +959,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (!section || typeof section !== 'object' || Array.isArray(section)) {
 			throw new ContentValidationError('Footer sections must be plain objects')
 		}
+
 		this._footerSections.push(AIRich.normalizeSection(section))
 		return this._dropSignature()
 	}
@@ -881,7 +970,9 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	loadFrom(msg: any): this {
-		if (!msg) throw new Error('AI Rich message needed')
+		if (!msg) {
+			throw new Error('AI Rich message needed')
+		}
 
 		const message = msg.message ?? msg
 
@@ -968,6 +1059,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
 			throw new ContentValidationError('Response metadata must be a plain object')
 		}
+
 		this._dropSignature()
 		this._responseMeta = { ...this._responseMeta, ...meta }
 
@@ -978,6 +1070,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (typeof id !== 'string') {
 			throw new TypeError('ID must be a string')
 		}
+
 		this._responseId = id
 
 		return this._dropSignature()
@@ -993,6 +1086,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (typeof id !== 'string') {
 			throw new TypeError('ID must be a string')
 		}
+
 		this._botResponseId = id
 
 		return this
@@ -1168,6 +1262,7 @@ export class AIRich extends AIRichBaseBuilder {
 			if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
 				throw new TypeError(`place ${index} needs a numeric latitude and longitude`)
 			}
+
 			return { ...place, latitude, longitude, annotationNumber: index + 1 }
 		})
 
@@ -1295,13 +1390,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addReels(reelsItems: any = [], { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (
-			!(
-				(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
-				(Array.isArray(reelsItems) &&
-					reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
+			(Array.isArray(reelsItems) && reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Reels items must be an object or an array of objects')
 		}
 
@@ -1362,13 +1454,11 @@ export class AIRich extends AIRichBaseBuilder {
 		imageUrl: any,
 		{ width, height, status = 'READY', update_text, resolveUrl = false, id, replace, insertAt }: any = {}
 	): this {
-		if (
-			!(
-				typeof imageUrl === 'string' ||
-				Buffer.isBuffer(imageUrl) ||
-				(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
-			)
-		) {
+		if (!(
+			typeof imageUrl === 'string' ||
+			Buffer.isBuffer(imageUrl) ||
+			(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
+		)) {
 			throw new TypeError('imageUrl must be string | buffer | array of string/buffer')
 		}
 
@@ -1462,10 +1552,12 @@ export class AIRich extends AIRichBaseBuilder {
 			const bufferPromise = autoFill ? Promise.resolve(url).then(u => Toolkit.fetchBuffer(u)) : null
 
 			const file_length =
-				isObject && item.file_length != null ? item.file_length : (bufferPromise?.then(b => b?.length ?? 0) ?? 0)
+				isObject && item.file_length !== null && item.file_length !== undefined
+					? item.file_length
+					: (bufferPromise?.then(b => b?.length ?? 0) ?? 0)
 
 			const duration =
-				isObject && item.duration != null
+				isObject && item.duration !== null && item.duration !== undefined
 					? item.duration
 					: (bufferPromise?.then(b =>
 							Toolkit.getMp4Duration(b, {
@@ -1502,7 +1594,9 @@ export class AIRich extends AIRichBaseBuilder {
 					status: {
 						status,
 						estimated_completion_time:
-							estimatedTime != null ? Math.floor((Date.now() + estimatedTime) / 1000) : undefined
+							estimatedTime !== null && estimatedTime !== undefined
+								? Math.floor((Date.now() + estimatedTime) / 1000)
+								: undefined
 					},
 					thumbnail: {
 						raw_media: thumbnail
@@ -1528,12 +1622,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addProduct(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Product items must be an object or an array of objects')
 		}
 
@@ -1571,12 +1663,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addPost(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Post items must be an object or an array of objects')
 		}
 
@@ -1664,12 +1754,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addWidget(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Widget must be an object or an array of objects')
 		}
 
@@ -1725,12 +1813,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addFooterAction(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Footer action must be an object or an array of objects')
 		}
 
@@ -1764,9 +1850,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addSuggest(suggestion: string | string[], { scroll = true, layout, id, replace, insertAt }: any = {}): this {
-		if (
-			!(typeof suggestion === 'string' || (Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string')))
-		) {
+		if (!(
+			typeof suggestion === 'string' ||
+			(Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string'))
+		)) {
 			throw new TypeError('Suggestion must be a string or array of strings')
 		}
 
@@ -1802,7 +1889,6 @@ export class AIRich extends AIRichBaseBuilder {
 	async build(
 		jid: string,
 		{
-			bypassDownload = true,
 			forwarded = false,
 			forwardWrapper = false,
 			notification = false,
@@ -2576,7 +2662,9 @@ export class AIRich extends AIRichBaseBuilder {
 		let i = 0
 
 		const push = (content: string, type: number): void => {
-			if (!content) return
+			if (!content) {
+				return
+			}
 
 			const last = tokens[tokens.length - 1]
 
@@ -2784,6 +2872,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (!chain) {
 			return false
 		}
+
 		const bytes = Buffer.isBuffer(chain) ? chain : Buffer.from(String(chain), 'base64')
 		return !bytes.subarray(0, AIRich.PLACEHOLDER_MARKER.length).equals(AIRich.PLACEHOLDER_MARKER)
 	}
@@ -2794,6 +2883,7 @@ export class AIRich extends AIRichBaseBuilder {
 		if (AIRich._placeholderWarned) {
 			return
 		}
+
 		AIRich._placeholderWarned = true
 		const message =
 			'AIRich: verification: "placeholder" memasang proof palsu, jadi status verifikasinya FAILED dan ' +
@@ -2895,7 +2985,9 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	_registerId(node: AIRichNode, id: string): void {
-		if (id === undefined || id === null || id === '') return
+		if (id === undefined || id === null || id === '') {
+			return
+		}
 
 		if (typeof id !== 'string') {
 			throw new ContentValidationError('Item id must be a string', { id })
@@ -2910,7 +3002,9 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	_unregisterId(node: AIRichNode | undefined): void {
-		if (!node) return
+		if (!node) {
+			return
+		}
 
 		if (node.id && this._idIndex.get(node.id) === node) {
 			this._idIndex.delete(node.id)
@@ -2928,7 +3022,9 @@ export class AIRich extends AIRichBaseBuilder {
 	peek(id: string): { id: string | null; section: AIRichSection | null; submessage: AIRichSubmessage | null } | null {
 		const node = this._idIndex.get(id)
 
-		if (!node) return null
+		if (!node) {
+			return null
+		}
 
 		return {
 			id: node.id,
@@ -3061,9 +3157,17 @@ export class AIRich extends AIRichBaseBuilder {
 		const n = sections.length
 		const m = submessages.length
 
-		if (m === 0) return sections.map(() => null)
-		if (m === 1) return sections.map((_, i) => (i === 0 ? (submessages[0] ?? null) : null))
-		if (m === n) return submessages
+		if (m === 0) {
+			return sections.map(() => null)
+		}
+
+		if (m === 1) {
+			return sections.map((_, i) => (i === 0 ? (submessages[0] ?? null) : null))
+		}
+
+		if (m === n) {
+			return submessages
+		}
 
 		throw new ContentValidationError(`Cannot pair ${m} submessage(s) with ${n} section(s): expected 0, 1, or ${n}`, {
 			sectionCount: n,
@@ -3105,7 +3209,9 @@ export class AIRich extends AIRichBaseBuilder {
 		}
 
 		const pairedSubmessages = sections.map((_, index) => {
-			if (!submessages.length) return null
+			if (!submessages.length) {
+				return null
+			}
 
 			return submessages.length === 1 ? (submessages[0] ?? null) : (submessages[index] ?? null)
 		})
