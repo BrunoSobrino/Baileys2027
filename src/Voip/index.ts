@@ -1,0 +1,1291 @@
+/**
+ * src/Voip/index.ts
+ *
+ * Cliente VoIP: llamadas de voz/vídeo y de grupo de WhatsApp desde el bot
+ * (`call`, `callGroup`, `joinGroupCall`, `acceptCall`), reproducción de
+ * audio/vídeo/playlists en la llamada y compartir pantalla.
+ *
+ * Portado a TypeScript desde Elaina (`src/Voip/index.js`, MIT).
+ * El stack VoIP se atribuye en el NOTICE.md de Elaina al proyecto
+ * `baileys-caller` de ShellTear, portado a ESM.
+ *
+ * Notas de integración:
+ * - Requiere los assets `src/assets/wasm/` (`whatsapp.wasm`, `loader.js`,
+ *   `worker-modules.js`) y `ffmpeg` para audio/vídeo. Sin el WASM,
+ *   `connect()` rechaza; sin ffmpeg, las llamadas no llevan media.
+ * - El socket se tipa como `any` (precedente de `builders.ts`).
+ * - Los textos de error en indonesio se conservan tal cual del origen.
+ * - `makeVoipClient` es el atajo: crea el cliente y conecta.
+ *
+ * RIESGOS (heredados del origen, anotados a propósito): ver
+ * `wasm-engine.ts` (WASM sin auditar, `vm`) y `relay-transport.ts`
+ * (`CALL_DUMP_RELAY_PACKETS_PATH` no se activa nunca).
+ */
+
+import { createHmac, randomBytes } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { AudioFeeder } from './audio-feeder.js'
+import { RelayRtcTransport } from './relay-transport.js'
+import { SignalingBridge } from './signaling.js'
+import type { CallStateValue } from './types.js'
+import { CallState } from './types.js'
+import { VIDEO_FORMAT_I420, VideoFeeder } from './video-feeder.js'
+import type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
+import { WasmEngine } from './wasm-engine.js'
+
+export { CallState }
+export type { CallStateValue }
+export { VideoFeeder, VIDEO_FORMAT_I420 } from './video-feeder.js'
+export { AudioFeeder } from './audio-feeder.js'
+// Extra frente al `index.js` de Elaina (que no los re-exporta): las piezas
+// internas del bloque, útiles para pruebas e integración.
+export { SignalingBridge } from './signaling.js'
+export { WasmEngine } from './wasm-engine.js'
+export { RelayRtcTransport } from './relay-transport.js'
+export type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
+export type { RelayListUpdate, RelayStats, RelayTransportConfig } from './relay-transport.js'
+export type { FeederHooks } from './audio-feeder.js'
+
+// TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
+// compile mientras se integra con el tipo WASocket del repo.
+type SocketClient = any
+
+const SHA256_LEN = 32
+
+const toBareJid = (jid?: string | null): string | undefined => {
+	if (!jid) {
+		return jid ?? undefined
+	}
+
+	const value = String(jid)
+	const at = value.indexOf('@')
+	if (at < 0) {
+		return value
+	}
+
+	const user = value.slice(0, at).split(':')[0]
+	return `${user}@${value.slice(at + 1)}`
+}
+
+const computeHkdf = (key: Uint8Array, salt: Uint8Array, info: Uint8Array, length: number): Uint8Array => {
+	const effectiveSalt = salt && salt.length > 0 ? Buffer.from(salt) : Buffer.alloc(SHA256_LEN, 0)
+	const prk = createHmac('sha256', effectiveSalt).update(key).digest()
+	const blocks = Math.ceil(length / SHA256_LEN)
+	const okm = Buffer.alloc(blocks * SHA256_LEN)
+	let prev: Buffer = Buffer.alloc(0)
+	for (let i = 1; i <= blocks; i += 1) {
+		prev = createHmac('sha256', prk)
+			.update(prev)
+			.update(info)
+			.update(Buffer.from([i]))
+			.digest()
+		prev.copy(okm, (i - 1) * SHA256_LEN)
+	}
+
+	return new Uint8Array(okm.buffer, okm.byteOffset, length)
+}
+
+const computeHmacSha256 = (data: Uint8Array, key: Uint8Array): Uint8Array => {
+	const result = createHmac('sha256', Buffer.from(key)).update(data).digest()
+	return new Uint8Array(result.buffer, result.byteOffset, result.byteLength)
+}
+
+const isCallReceiptNode = (node: any): boolean => {
+	if (node?.tag !== 'receipt') {
+		return false
+	}
+
+	const child = Array.isArray(node.content) ? node.content[0] : null
+	return !!(child?.attrs?.['call-id'] || child?.attrs?.call_id)
+}
+
+/** Opciones del cliente VoIP. */
+export interface VoipClientOptions {
+	socket?: SocketClient
+	sock?: SocketClient
+	conn?: SocketClient
+	logger?: (...args: any[]) => void
+	debug?: boolean
+	wasmPath?: string
+	wasmBinary?: Uint8Array | Buffer
+	resourcesPath?: string
+	storageDir?: string
+	ffmpegPath?: string
+}
+
+/** Opciones de una llamada (individual o de grupo). */
+export interface VoipCallOptions {
+	durationMs?: number
+	audioSource?: string
+	playlist?: string[]
+	endWhenQueueEmpty?: boolean
+	idleGraceMs?: number
+	audioStartDelayMs?: number
+	/** Alias de `audioStartDelayMs` que acepta el origen. */
+	audioDelayMs?: number
+	video?: boolean
+	isVideo?: boolean
+	videoSource?: string
+	videoPlaylist?: string[]
+	screenShare?: boolean
+	/** Al unirse a una llamada de grupo, aceptar al entrar (defecto true). */
+	joinAndAccept?: boolean
+}
+
+export interface VoipGroupCallOptions extends VoipCallOptions {
+	participants?: string[]
+	metadata?: any
+}
+
+/** Invitación a una llamada de grupo en curso (tal como llega por XMPP). */
+export interface VoipCallInvite {
+	callId: string
+	callCreatorJid: string
+	groupJid?: string
+	initialPeerJid?: string
+	pnUserJids?: string[]
+	lidUserJids?: string[]
+	deviceJidsCsv?: string[]
+	chatName?: string
+	/** Aliases que acepta el origen para `callId` / `groupJid` / `callCreatorJid`. */
+	id?: string
+	from?: string
+	creator?: string
+}
+
+/**
+ * Una llamada activa: estado, mute, reproducción de audio/vídeo y fin.
+ * Emite `ringing`, `connected`, `ended`, `track`, `trackend`, `idle`,
+ * `videotrack`, `videotrackend` y `audio` (PCM entrante).
+ */
+export class ActiveCall extends EventEmitter {
+	readonly callId: string
+	readonly engine: WasmEngine
+	groupJid?: string
+
+	_state: CallStateValue = CallState.Idle
+	_endResolver: (reason: string) => void = () => {}
+	_endPromise: Promise<string>
+	_endTimer: ReturnType<typeof setTimeout> | null = null
+	_ended = false
+	_audioSource = 'silence'
+	_audioStartDelayMs = 0
+	_playlist: string[] = []
+	_feeder: AudioFeeder | null = null
+	_idleTimer: ReturnType<typeof setTimeout> | null = null
+	_endWhenQueueEmpty = true
+	_idleGraceMs = 0
+	_video = false
+	_videoSource = 'black'
+	_videoPlaylist: string[] = []
+	_videoFeeder: VideoFeeder | null = null
+	_screenShare = false
+
+	constructor(callId: string, engine: WasmEngine, durationMs?: number) {
+		super()
+		this.callId = callId
+		this.engine = engine
+		this._endPromise = new Promise<string>(resolve => {
+			this._endResolver = resolve
+		})
+		if (durationMs !== undefined && durationMs > 0) {
+			this._endTimer = setTimeout(() => this.end(), durationMs)
+		}
+	}
+
+	get state(): CallStateValue {
+		return this._state
+	}
+
+	end(): void {
+		if (this._ended) {
+			return
+		}
+
+		try {
+			this.engine.endCall(0, true)
+		} catch {}
+
+		this._forceEnd('local_end')
+	}
+
+	mute(muted: boolean): void {
+		try {
+			this.engine.setMute(muted)
+		} catch {}
+	}
+
+	waitForEnd(): Promise<string> {
+		return this._endPromise
+	}
+
+	_attachFeeder(feeder: AudioFeeder): void {
+		this._feeder = feeder
+	}
+
+	play(source: string): boolean {
+		this._clearIdleTimer()
+		this._playlist = []
+		if (this._feeder) {
+			const hadCurrent = !!this._feeder.currentTrack
+			this._feeder.clearPlaylist()
+			this._feeder.enqueue(source)
+			if (hadCurrent) {
+				this._feeder.skip()
+			}
+
+			return true
+		}
+
+		this._playlist.push(source)
+		return false
+	}
+
+	enqueue(source: string | string[]): number {
+		this._clearIdleTimer()
+		if (this._feeder) {
+			return this._feeder.enqueue(source)
+		}
+
+		const tracks = Array.isArray(source) ? source : [source]
+		for (const track of tracks) {
+			if (track) {
+				this._playlist.push(track)
+			}
+		}
+
+		return this._playlist.length
+	}
+
+	skip(): boolean {
+		return this._feeder?.skip() ?? false
+	}
+
+	queued(): number {
+		return this._feeder?.playlistLength ?? this._playlist.length
+	}
+
+	nowPlaying(): string | null {
+		return this._feeder?.currentTrack ?? null
+	}
+
+	_attachVideoFeeder(feeder: VideoFeeder): void {
+		this._videoFeeder = feeder
+	}
+
+	playVideo(source: string): boolean {
+		this._videoPlaylist = []
+		if (this._videoFeeder) {
+			const hadCurrent = !!this._videoFeeder.currentTrack
+			this._videoFeeder.clearPlaylist()
+			this._videoFeeder.enqueue(source)
+			if (hadCurrent) {
+				this._videoFeeder.skip()
+			}
+
+			return true
+		}
+
+		this._videoPlaylist.push(source)
+		return false
+	}
+
+	enqueueVideo(source: string | string[]): number {
+		if (this._videoFeeder) {
+			return this._videoFeeder.enqueue(source)
+		}
+
+		const tracks = Array.isArray(source) ? source : [source]
+		for (const track of tracks) {
+			if (track) {
+				this._videoPlaylist.push(track)
+			}
+		}
+
+		return this._videoPlaylist.length
+	}
+
+	skipVideo(): boolean {
+		return this._videoFeeder?.skip() ?? false
+	}
+
+	queuedVideo(): number {
+		return this._videoFeeder?.playlistLength ?? this._videoPlaylist.length
+	}
+
+	nowPlayingVideo(): string | null {
+		return this._videoFeeder?.currentTrack ?? null
+	}
+
+	isVideo(): boolean {
+		return this._video
+	}
+
+	startScreenShare(): unknown {
+		if (!this._video) {
+			throw new Error('screen share needs a video call: pass video: true, or screenShare: true which implies it')
+		}
+
+		this._screenShare = true
+		try {
+			return this.engine.startScreenShare()
+		} catch {
+			return undefined
+		}
+	}
+
+	stopScreenShare(): unknown {
+		this._screenShare = false
+		try {
+			return this.engine.stopScreenShare()
+		} catch {
+			return undefined
+		}
+	}
+
+	isScreenShare(): boolean {
+		return this._screenShare
+	}
+
+	_onVideoTrackStart(track: string): void {
+		this.emit('videotrack', track)
+	}
+
+	_onVideoTrackEnd(track: string): void {
+		this.emit('videotrackend', track)
+	}
+
+	_clearIdleTimer(): void {
+		if (this._idleTimer) {
+			clearTimeout(this._idleTimer)
+			this._idleTimer = null
+		}
+	}
+
+	_onTrackStart(track: string): void {
+		this._clearIdleTimer()
+		this.emit('track', track)
+	}
+
+	_onTrackEnd(track: string): void {
+		this.emit('trackend', track)
+	}
+
+	_onPlaylistIdle(): void {
+		this.emit('idle')
+		if (!this._endWhenQueueEmpty) {
+			return
+		}
+
+		this._clearIdleTimer()
+		this._idleTimer = setTimeout(() => {
+			this._idleTimer = null
+			if (this._feeder?.playlistLength || this._feeder?.currentTrack) {
+				return
+			}
+
+			this.end()
+		}, this._idleGraceMs)
+	}
+
+	_updateState(state: number): void {
+		this._state = state as CallStateValue
+		if (state === CallState.PreacceptReceived) {
+			this.emit('ringing')
+		} else if (state === CallState.Active) {
+			this.emit('connected')
+			if (this._screenShare) {
+				try {
+					this.engine.startScreenShare()
+				} catch {}
+			}
+		} else if (state === CallState.Idle || state === CallState.ActiveElsewhere || state === CallState.Ending) {
+			this._forceEnd('ended')
+		}
+	}
+
+	_emitAudio(pcm: Float32Array): void {
+		this.emit('audio', pcm)
+	}
+
+	_forceEnd(reason: string): void {
+		if (this._ended) {
+			return
+		}
+
+		this._ended = true
+		this._clearIdleTimer()
+		if (this._endTimer) {
+			clearTimeout(this._endTimer)
+			this._endTimer = null
+		}
+
+		this.emit('ended', reason)
+		this._endResolver(reason)
+	}
+}
+
+interface GroupCallMember {
+	id: string | undefined
+	pn: string | undefined
+	lid: string | undefined
+}
+
+/**
+ * Cliente VoIP sobre un socket de Baileys ya autenticado. No abre sesión
+ * propia: usa el socket que se le pasa (no hay segundo emparejamiento).
+ */
+export class VoipClient {
+	private _config: VoipClientOptions
+	private _log: (...args: any[]) => void
+	private _engine: WasmEngine | null = null
+	private _relay: RelayRtcTransport | null = null
+	private _signaling: SignalingBridge | null = null
+	private _sock: SocketClient
+	private _activeCall: ActiveCall | null = null
+	private _externalSocket: boolean
+	private _capturePtr = 0
+	private _captureChunkBytes = 0
+	private _captureSampleRate = 16000
+	private _captureChannels = 1
+	private _captureFramesPerChunk = 320
+	private _feeder: AudioFeeder | null = null
+	private _videoFeeder: VideoFeeder | null = null
+	private _wsCallHandler: ((node: any) => void) | null = null
+	private _wsReceiptHandler: ((node: any) => void) | null = null
+	private _captureStartRequested = false
+	private _audioStartTimer: ReturnType<typeof setTimeout> | null = null
+	private _videoFeederMode: 'camera' | 'desktop' | null = null
+
+	constructor(config: VoipClientOptions = {}) {
+		this._config = config
+		this._log =
+			typeof config.logger === 'function'
+				? config.logger
+				: config.debug
+					? (...args: any[]) => console.log(...args)
+					: () => {}
+
+		this._sock = config.socket || config.sock || config.conn || null
+		this._externalSocket = !!this._sock
+	}
+
+	private _cleanupActiveCall(reason: string): void {
+		const hadActiveCall = !!this._activeCall
+		try {
+			this._activeCall?._forceEnd(reason)
+		} catch {}
+
+		if (hadActiveCall) {
+			try {
+				this._engine?.endCall?.(0, true)
+			} catch {}
+		}
+
+		try {
+			this._feeder?.stop()
+		} catch {}
+
+		this._feeder = null
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
+
+		this._videoFeeder = null
+		this._videoFeederMode = null
+		try {
+			this._engine?.releaseVideoFrameBuffer?.()
+		} catch {}
+
+		if (this._audioStartTimer) {
+			clearTimeout(this._audioStartTimer)
+			this._audioStartTimer = null
+		}
+
+		this._captureStartRequested = false
+		this._activeCall = null
+	}
+
+	async connect(): Promise<void> {
+		if (!this._sock) {
+			throw new Error(
+				'VoipClient needs the socket you are already logged in with: new VoipClient({ socket: sock }). It never opens a session of its own, so there is no second pairing or QR scan.'
+			)
+		}
+
+		if (!this._sock.ws) {
+			throw new Error('the socket has no websocket yet; call connect() once connection.update reports "open"')
+		}
+
+		await this._initVoipStack()
+	}
+
+	async attach(socket: SocketClient): Promise<void> {
+		if (!socket) {
+			throw new Error('attach needs the reconnected socket')
+		}
+
+		this._detachSocketHandlers()
+		this._sock = socket
+		this._externalSocket = true
+		this._signaling?.setSocket?.(socket)
+		this._bindSocketHandlers()
+	}
+
+	async call(phoneNumber: string, opts: VoipCallOptions = {}): Promise<ActiveCall> {
+		if (!this._engine || !this._signaling) {
+			throw new Error('Not connected. Call connect() first.')
+		}
+
+		this._cleanupActiveCall('replaced')
+		const targetNumber = phoneNumber.replace(/\D/g, '')
+		if (!targetNumber) {
+			throw new Error('Nomor target tidak valid.')
+		}
+
+		const targetPnJid = `${targetNumber}@s.whatsapp.net`
+		const durationMs = opts.durationMs ?? 120000
+		const audioSource = opts.audioSource ?? 'silence'
+		const peerLid = await this._signaling.resolveLid(targetPnJid)
+		if (!peerLid) {
+			throw new Error(
+				`Tidak bisa resolve LID untuk ${targetPnJid}. Pastikan target valid dan sudah tersimpan mapping LID/PN atau USync LID bisa diakses.`
+			)
+		}
+
+		const peerJid = peerLid
+		const peerPn = targetPnJid
+		const isLidCall = true
+		for (const jid of [targetPnJid, peerLid]) {
+			try {
+				await this._sock.presenceSubscribe(jid)
+			} catch {}
+		}
+
+		await new Promise(resolve => setTimeout(resolve, 150))
+		let peerDeviceJids: string[] = []
+		try {
+			peerDeviceJids = await this._signaling.discoverPeerDevices(peerLid)
+		} catch (err: any) {
+			this._log('[RTC DISCOVER DEVICES ERROR]', err?.message || err)
+		}
+
+		const deviceList = peerDeviceJids.length ? peerDeviceJids : [toBareJid(peerLid) as string]
+		try {
+			await this._signaling.ensureSessionsForPeers(deviceList)
+		} catch (err: any) {
+			this._log('[RTC ENSURE SESSIONS WARNING]', err?.message || err)
+		}
+
+		await new Promise(resolve => setTimeout(resolve, 100))
+		let tcToken: Buffer | null | undefined = undefined
+		try {
+			this._signaling.issueTcToken(peerLid).catch((err: any) => {
+				this._log('[RTC ISSUE TC TOKEN ASYNC ERROR]', err?.message || err)
+			})
+			tcToken = await Promise.race([
+				this._signaling.ensureTcToken(peerLid, targetPnJid).catch((err: any) => {
+					this._log('[RTC ENSURE TC TOKEN ERROR]', err?.message || err)
+					return null
+				}),
+				new Promise<null>(resolve => setTimeout(() => resolve(null), 1500))
+			])
+		} catch (err: any) {
+			this._log('[RTC TC TOKEN FAST PATH ERROR]', err?.message || err)
+		}
+
+		if (!tcToken || !tcToken.length) {
+			this._log('[RTC TC TOKEN WARNING] TC token kosong, lanjut startCall dengan token kosong.')
+			tcToken = undefined
+		}
+
+		const callId = ('00' + randomBytes(16).toString('hex').slice(2)).toUpperCase()
+		const call = new ActiveCall(callId, this._engine, durationMs)
+		call._audioSource = audioSource
+		call._audioStartDelayMs = Number(opts.audioStartDelayMs ?? opts.audioDelayMs ?? 1800) || 0
+		call._playlist = Array.isArray(opts.playlist) ? opts.playlist.filter(Boolean) : []
+		call._endWhenQueueEmpty = opts.endWhenQueueEmpty ?? true
+		call._idleGraceMs = Number(opts.idleGraceMs ?? 0) || 0
+		call._screenShare = !!opts.screenShare
+		call._video = !!(opts.video ?? opts.isVideo) || call._screenShare
+		call._videoSource = opts.videoSource ?? 'black'
+		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
+		this._activeCall = call
+		call.once('ended', () => {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+		})
+		call.once('error', () => {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+		})
+		this._log('[RTC START CALL PARAMS]', {
+			peerJid,
+			peerPn,
+			peerList: deviceList,
+			callId,
+			isLidCall,
+			targetPnJid,
+			peerLid,
+			hasTcToken: !!tcToken,
+			tcTokenLength: tcToken?.length || 0
+		})
+		try {
+			const startResult = this._engine.startCall({
+				peerJid,
+				peerPn,
+				peerList: deviceList,
+				callId,
+				isVideo: call._video,
+				isLidCall,
+				isFromDialer: false,
+				extraData: tcToken ?? undefined
+			})
+			this._log('[RTC START CALL RESULT]', startResult)
+		} catch (err) {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+
+			try {
+				call._forceEnd('start_call_failed')
+			} catch {}
+
+			throw err
+		}
+
+		return call
+	}
+
+	async callGroup(groupJid: string, opts: VoipGroupCallOptions = {}): Promise<ActiveCall> {
+		if (!this._engine || !this._signaling) {
+			throw new Error('Not connected. Call connect() first.')
+		}
+
+		if (typeof groupJid !== 'string' || !groupJid.endsWith('@g.us')) {
+			throw new Error(`${JSON.stringify(groupJid)} is not a group jid`)
+		}
+
+		this._cleanupActiveCall('replaced')
+		const metadata = opts.metadata ?? (await this._sock.groupMetadata(groupJid))
+		const selfPn = toBareJid(this._sock.authState?.creds?.me?.id ?? this._sock.user?.id ?? '')
+		const selfLid = toBareJid(this._sock.authState?.creds?.me?.lid ?? '')
+		const isSelf = (member: GroupCallMember): boolean =>
+			[member.id, member.pn, member.lid].some(jid => jid && (jid === selfPn || jid === selfLid))
+		const members: GroupCallMember[] = (metadata?.participants ?? [])
+			.map((participant: any) => {
+				const id = toBareJid(participant.id ?? participant.jid ?? '')
+				const pn = toBareJid(participant.phoneNumber ?? (id && !id.endsWith('@lid') ? id : ''))
+				const lid = toBareJid(participant.lid ?? (id && id.endsWith('@lid') ? id : ''))
+				return { id, pn, lid }
+			})
+			.filter((member: GroupCallMember) => (member.pn || member.lid) && !isSelf(member))
+		const wanted: GroupCallMember[] =
+			Array.isArray(opts.participants) && opts.participants.length
+				? opts.participants
+						.map(toBareJid)
+						.filter((jid): jid is string => !!jid)
+						.map(jid => {
+							const known = members.find(member => member.id === jid || member.pn === jid || member.lid === jid)
+							return (
+								known ?? {
+									id: jid,
+									pn: jid.endsWith('@lid') ? '' : jid,
+									lid: jid.endsWith('@lid') ? jid : ''
+								}
+							)
+						})
+						.filter(member => !isSelf(member))
+				: members
+		if (!wanted.length) {
+			throw new Error(`no one to call in ${groupJid}`)
+		}
+
+		const pnUserJids: string[] = []
+		const lidUserJids: string[] = []
+		const deviceJidsCsv: string[] = []
+		const seenMembers = new Set<string>()
+		for (const member of wanted) {
+			let lid = member.lid
+			let pn = member.pn
+			if (!lid && pn) {
+				lid = await this._signaling.resolveLid(pn).catch(() => undefined)
+			}
+
+			if (!pn && lid) {
+				try {
+					pn = toBareJid((await this._sock.signalRepository?.lidMapping?.getPNForLID?.(lid)) ?? '')
+				} catch {}
+			}
+
+			const memberKey = lid || pn
+			if (!memberKey || seenMembers.has(memberKey)) {
+				continue
+			}
+
+			seenMembers.add(memberKey)
+			if (pn) {
+				pnUserJids.push(pn)
+			}
+
+			if (lid) {
+				lidUserJids.push(lid)
+				let devices: string[] = []
+				try {
+					devices = await this._signaling.discoverPeerDevices(lid)
+				} catch (err: any) {
+					this._log('[RTC GROUP DISCOVER DEVICES ERROR]', member.id, err?.message || err)
+				}
+
+				deviceJidsCsv.push((devices.length ? devices : [lid]).join(','))
+			}
+		}
+
+		if (!lidUserJids.length) {
+			throw new Error(`could not resolve a LID for anyone in ${groupJid}`)
+		}
+
+		const flatDevices = deviceJidsCsv.join(',').split(',').filter(Boolean)
+		try {
+			await this._signaling.ensureSessionsForPeers(flatDevices)
+		} catch (err: any) {
+			this._log('[RTC GROUP ENSURE SESSIONS WARNING]', err?.message || err)
+		}
+
+		const callId = ('00' + randomBytes(16).toString('hex').slice(2)).toUpperCase()
+		const call = new ActiveCall(callId, this._engine, opts.durationMs ?? 120000)
+		call._audioSource = opts.audioSource ?? 'silence'
+		call._audioStartDelayMs = Number(opts.audioStartDelayMs ?? opts.audioDelayMs ?? 1800) || 0
+		call._playlist = Array.isArray(opts.playlist) ? opts.playlist.filter(Boolean) : []
+		call._endWhenQueueEmpty = opts.endWhenQueueEmpty ?? true
+		call._idleGraceMs = Number(opts.idleGraceMs ?? 0) || 0
+		call._screenShare = !!opts.screenShare
+		call._video = !!(opts.video ?? opts.isVideo) || call._screenShare
+		call._videoSource = opts.videoSource ?? 'black'
+		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
+		call.groupJid = groupJid
+		this._activeCall = call
+		call.once('ended', () => {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+		})
+		this._log('[RTC START GROUP CALL PARAMS]', {
+			groupJid,
+			callId,
+			pnUserJids,
+			lidUserJids,
+			deviceJidsCsv
+		})
+		try {
+			const startResult = this._engine.startGroupCall({
+				pnUserJids,
+				lidUserJids,
+				deviceJidsCsv,
+				callId,
+				isVideo: call._video,
+				groupJid,
+				chatName: metadata?.subject ?? ''
+			})
+			this._log('[RTC START GROUP CALL RESULT]', startResult)
+			if (startResult !== 0) {
+				throw new Error(`startGroupCall failed with status ${startResult}`)
+			}
+		} catch (err) {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+
+			try {
+				call._forceEnd('start_group_call_failed')
+			} catch {}
+
+			throw err
+		}
+
+		return call
+	}
+
+	async joinGroupCall(invite: VoipCallInvite, opts: VoipCallOptions = {}): Promise<ActiveCall> {
+		if (!this._engine || !this._signaling) {
+			throw new Error('Not connected. Call connect() first.')
+		}
+
+		const callId = invite?.callId ?? invite?.id
+		const groupJid = invite?.groupJid ?? invite?.from
+		const callCreatorJid = invite?.callCreatorJid ?? invite?.creator ?? invite?.from
+		if (!callId || !callCreatorJid) {
+			throw new Error('joinGroupCall needs at least { callId, callCreatorJid } from the incoming offer')
+		}
+
+		this._cleanupActiveCall('replaced')
+		const call = new ActiveCall(callId, this._engine, opts.durationMs ?? 0)
+		call._audioSource = opts.audioSource ?? 'silence'
+		call._audioStartDelayMs = Number(opts.audioStartDelayMs ?? opts.audioDelayMs ?? 1800) || 0
+		call._playlist = Array.isArray(opts.playlist) ? opts.playlist.filter(Boolean) : []
+		call._endWhenQueueEmpty = opts.endWhenQueueEmpty ?? true
+		call._idleGraceMs = Number(opts.idleGraceMs ?? 0) || 0
+		call._screenShare = !!opts.screenShare
+		call._video = !!(opts.video ?? opts.isVideo) || call._screenShare
+		call._videoSource = opts.videoSource ?? 'black'
+		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
+		call.groupJid = groupJid
+		this._activeCall = call
+		call.once('ended', () => {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+		})
+		try {
+			const result = this._engine.joinOngoingCall({
+				callId,
+				callCreatorJid,
+				initialPeerJid: invite?.initialPeerJid ?? callCreatorJid,
+				pnUserJids: invite?.pnUserJids ?? [],
+				lidUserJids: invite?.lidUserJids ?? [],
+				deviceJidsCsv: invite?.deviceJidsCsv ?? [],
+				groupJid: groupJid ?? '',
+				isVideo: call._video,
+				joinAndAccept: opts.joinAndAccept ?? true,
+				chatName: invite?.chatName ?? ''
+			})
+			this._log('[RTC JOIN CALL RESULT]', result)
+			if (result !== 0) {
+				throw new Error(`joinOngoingCall failed with status ${result}`)
+			}
+		} catch (err) {
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+
+			try {
+				call._forceEnd('join_call_failed')
+			} catch {}
+
+			throw err
+		}
+
+		return call
+	}
+
+	acceptCall(isMicEnabled = true): unknown {
+		return this._engine?.acceptCall(isMicEnabled, false)
+	}
+
+	disconnect(): void {
+		this._activeCall?._forceEnd('disconnect')
+		this._activeCall = null
+		this._captureStartRequested = false
+		try {
+			this._feeder?.stop()
+		} catch {}
+
+		this._feeder = null
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
+
+		this._videoFeeder = null
+		this._videoFeederMode = null
+		if (this._audioStartTimer) {
+			clearTimeout(this._audioStartTimer)
+			this._audioStartTimer = null
+		}
+
+		try {
+			this._signaling?.attachEngine?.(null)
+		} catch {}
+
+		this._detachSocketHandlers()
+		this._relay?.closeAll()
+		this._engine?.destroy()
+		if (!this._externalSocket) {
+			this._sock?.end?.()
+		}
+
+		this._engine = null
+		this._relay = null
+		this._signaling = null
+		if (!this._externalSocket) {
+			this._sock = null
+		}
+	}
+
+	resetCallState(): void {
+		const hadActiveCall = !!this._activeCall
+		this._cleanupActiveCall('reset')
+		if (!hadActiveCall) {
+			try {
+				this._engine?.endCall?.(0, true)
+			} catch {}
+		}
+	}
+
+	private async _initVoipStack(): Promise<void> {
+		if (!this._sock) {
+			throw new Error('Socket Baileys belum tersedia.')
+		}
+
+		this._signaling = new SignalingBridge({
+			sock: this._sock,
+			logger: this._config.logger,
+			debug: this._config.debug
+		})
+		await this._signaling.init()
+		const signaling = this._signaling
+		this._relay = new RelayRtcTransport({
+			onTransportMessage: (data, ip, port) => this._engine?.handleOnTransportMessage(data, ip, port),
+			onIceRtt: (rttMs, ip, port) => this._engine?.updateIceRtt(rttMs, ip, port)
+		})
+		this._engine = new WasmEngine({
+			callbacks: {
+				onSignalingXmpp: (peerJid, callId, xmlPayload) => {
+					this._log('[RTC WASM SIGNALING XMPP]', {
+						peerJid,
+						callId,
+						payloadLength: xmlPayload?.length || 0
+					})
+					return signaling.sendSignaling(peerJid, callId, xmlPayload)
+				},
+				onCallEvent: (eventType, eventData) => this._handleCallEvent(eventType, eventData),
+				sendDataToRelay: (data, ip, port) => this._relay?.send(data, ip, port),
+				onAudioCaptureInit: config => this._handleAudioCaptureInit(config),
+				onAudioCaptureStart: () => this._handleAudioCaptureStart(),
+				onAudioCaptureStop: () => this._handleAudioCaptureStop(),
+				onAudioPlaybackData: audioData => this._activeCall?._emitAudio(audioData),
+				onVideoCaptureStart: config => this._handleVideoCaptureStart(config),
+				onVideoCaptureStop: () => this._handleVideoCaptureStop(),
+				onDesktopCaptureStart: config => this._handleDesktopCaptureStart(config),
+				onDesktopCaptureStop: () => this._handleDesktopCaptureStop(),
+				cryptoHkdf: computeHkdf,
+				hmacSha256: computeHmacSha256
+			}
+		})
+		await this._engine.initialize()
+		signaling.attachEngine(this._engine)
+		const selfPnJidRaw =
+			this._sock.authState?.creds?.me?.id ||
+			this._sock.authState?.creds?.me?.jid ||
+			this._sock.user?.id ||
+			this._sock.user?.jid
+		const selfPnJid = toBareJid(selfPnJidRaw)
+		const selfLidJid = this._sock.authState?.creds?.me?.lid || this._sock.authState?.creds?.me?.lidJid || ''
+		if (!selfPnJid) {
+			throw new Error('Tidak bisa membaca JID bot dari socket utama.')
+		}
+
+		this._log('[RTC SELF JID]', { selfPnJid, selfLidJid })
+		this._engine.initVoipStack(selfPnJid, selfPnJid, selfLidJid)
+		await this._engine.waitForVoipStackReady()
+		try {
+			this._engine.updateNetworkMedium(2, 0)
+		} catch {}
+
+		this._bindSocketHandlers()
+	}
+
+	private _detachSocketHandlers(): void {
+		const ws = this._sock?.ws
+		if (ws?.off) {
+			try {
+				if (this._wsCallHandler) {
+					ws.off('CB:call', this._wsCallHandler)
+				}
+			} catch {}
+
+			try {
+				if (this._wsReceiptHandler) {
+					ws.off('CB:receipt', this._wsReceiptHandler)
+				}
+			} catch {}
+		}
+
+		this._wsCallHandler = null
+		this._wsReceiptHandler = null
+	}
+
+	private _bindSocketHandlers(): void {
+		if (!this._sock?.ws?.on) {
+			return
+		}
+
+		this._detachSocketHandlers()
+		this._wsCallHandler = node => {
+			const signaling = this._signaling
+			const engine = this._engine
+			if (!signaling || !engine) {
+				return
+			}
+
+			if (typeof engine.isInitialized === 'function' && !engine.isInitialized()) {
+				return
+			}
+
+			signaling.processIncomingCall(node, engine, this._activeCall?.callId ?? '')
+		}
+
+		this._wsReceiptHandler = node => {
+			if (!isCallReceiptNode(node)) {
+				return
+			}
+
+			const signaling = this._signaling
+			const engine = this._engine
+			if (!signaling || !engine) {
+				return
+			}
+
+			if (typeof engine.isInitialized === 'function' && !engine.isInitialized()) {
+				return
+			}
+
+			signaling.processIncomingReceipt(node, engine, this._activeCall?.callId ?? '')
+		}
+
+		this._sock.ws.on('CB:call', this._wsCallHandler)
+		this._sock.ws.on('CB:receipt', this._wsReceiptHandler)
+	}
+
+	private _handleCallEvent(eventType: number, eventData: string): void {
+		this._log('[RTC CALL EVENT]', {
+			eventType,
+			hasData: !!eventData,
+			data: eventData
+		})
+		const call = this._activeCall
+		let parsed: any
+		if (eventData) {
+			try {
+				parsed = JSON.parse(eventData)
+			} catch {}
+		}
+
+		const info = parsed?.call_info ?? parsed?.callInfo ?? {}
+		const eventCallId = parsed?.call_id ?? parsed?.callId ?? info.call_id ?? info.callId
+		if (call?.callId && eventCallId && String(eventCallId) !== call.callId) {
+			return
+		}
+
+		if (eventType === 16 && parsed) {
+			const callState = Number(info.call_state ?? info.callState ?? 0)
+			this._log('[RTC CALL STATE]', callState)
+			call?._updateState(callState)
+			if (callState === CallState.Active && call) {
+				this._captureStartRequested = true
+				setTimeout(() => {
+					if (this._activeCall !== call || call.state !== CallState.Active) {
+						return
+					}
+
+					try {
+						this._startAudioFeeder()
+					} catch (err: any) {
+						this._log('[RTC AUDIO START ON ACTIVE ERROR]', err?.message || err)
+					}
+				}, 300)
+			}
+		} else if (eventType === 156 && parsed) {
+			this._relay?.updateRelayList(parsed)
+		} else if (eventType === 10 || eventType === 11 || eventType === 38) {
+			call?._forceEnd('remote_end')
+		}
+	}
+
+	private _handleAudioCaptureInit(config: CaptureConfig): void {
+		if (!this._engine) {
+			return
+		}
+
+		this._captureSampleRate = config.sampleRate || 16000
+		this._captureChannels = config.channels || 1
+		this._captureFramesPerChunk = config.framesPerChunk || 320
+		const chunkSamples = this._captureFramesPerChunk * this._captureChannels
+		this._captureChunkBytes = chunkSamples * Float32Array.BYTES_PER_ELEMENT
+		this._capturePtr = this._engine.malloc(this._captureChunkBytes)
+		if (this._captureStartRequested && this._activeCall?.state === CallState.Active) {
+			setTimeout(() => {
+				try {
+					this._startAudioFeeder()
+				} catch {}
+			}, 100)
+		}
+	}
+
+	private _startAudioFeeder(): void {
+		this._captureStartRequested = true
+		if (this._activeCall?.state !== CallState.Active) {
+			this._log('[RTC AUDIO] capture siap, tunggu call active sebelum audio start')
+			return
+		}
+
+		if (!this._engine || !this._capturePtr) {
+			this._log('[RTC AUDIO] capturePtr belum siap, audio feeder batal start')
+			return
+		}
+
+		if (this._feeder) {
+			return
+		}
+
+		const audioDelayMs = Number(this._activeCall?._audioStartDelayMs ?? 0) || 0
+		if (audioDelayMs > 0 && !this._audioStartTimer) {
+			const delayedCall = this._activeCall
+			this._log('[RTC AUDIO] call active, audio ditunda:', audioDelayMs)
+			this._audioStartTimer = setTimeout(() => {
+				this._audioStartTimer = null
+				if (this._activeCall === delayedCall && delayedCall?.state === CallState.Active) {
+					delayedCall._audioStartDelayMs = 0
+					this._startAudioFeeder()
+				}
+			}, audioDelayMs)
+			return
+		}
+
+		if (this._audioStartTimer) {
+			return
+		}
+
+		const call = this._activeCall
+		const playlist = call && call._playlist.length ? [...call._playlist] : [call?._audioSource ?? 'silence']
+		this._log('[RTC AUDIO] start feeder:', {
+			playlist,
+			sampleRate: this._captureSampleRate,
+			channels: this._captureChannels,
+			framesPerChunk: this._captureFramesPerChunk
+		})
+		this._feeder = new AudioFeeder(
+			this._captureSampleRate,
+			this._captureChannels,
+			this._captureFramesPerChunk,
+			chunk => {
+				if (this._engine && this._capturePtr && (!this._engine.isInitialized || this._engine.isInitialized())) {
+					this._engine.sendAudioData(chunk, this._capturePtr)
+				}
+			},
+			undefined,
+			{
+				onTrackStart: track => call?._onTrackStart(track),
+				onTrackEnd: track => call?._onTrackEnd(track),
+				onIdle: () => call?._onPlaylistIdle(),
+				ffmpegPath: this._config.ffmpegPath
+			}
+		)
+		call?._attachFeeder(this._feeder)
+		this._feeder.start(playlist)
+	}
+
+	private _startVideoFeeder(config: VideoCaptureConfig, useDesktopCapture: boolean): void {
+		const call = this._activeCall
+		const label = useDesktopCapture ? 'SCREEN' : 'VIDEO'
+		const mode = useDesktopCapture ? 'desktop' : 'camera'
+		if (!call?._video) {
+			this._log(`[RTC ${label}] capture diminta tapi call ini bukan video, diabaikan`)
+			return
+		}
+
+		if (this._videoFeeder) {
+			if (this._videoFeederMode === mode) {
+				return
+			}
+
+			this._stopVideoFeeder(label)
+		}
+
+		this._videoFeederMode = mode
+		const width = config?.width ?? 640
+		const height = config?.height ?? 480
+		const fps = config?.fps ?? 24
+		const playlist = call._videoPlaylist?.length ? [...call._videoPlaylist] : [call._videoSource ?? 'black']
+		this._log(`[RTC ${label}] start feeder:`, { width, height, fps, playlist })
+		this._videoFeeder = new VideoFeeder(
+			width,
+			height,
+			fps,
+			(frame, w, h, rate) => {
+				if (this._engine && (!this._engine.isInitialized || this._engine.isInitialized())) {
+					this._engine.sendVideoFrame(frame, w, h, rate, VIDEO_FORMAT_I420, 1, useDesktopCapture)
+				}
+			},
+			undefined,
+			{
+				onTrackStart: track => call._onVideoTrackStart(track),
+				onTrackEnd: track => call._onVideoTrackEnd(track),
+				ffmpegPath: this._config.ffmpegPath
+			}
+		)
+		call._attachVideoFeeder(this._videoFeeder)
+		this._videoFeeder.start(playlist)
+	}
+
+	private _stopVideoFeeder(label: string, expectedMode: 'camera' | 'desktop' | null = null): void {
+		if (expectedMode && this._videoFeederMode !== expectedMode) {
+			this._log(`[RTC ${label}] stop capture lama diabaikan`)
+			return
+		}
+
+		this._log(`[RTC ${label}] stop feeder`)
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
+
+		this._videoFeeder = null
+		this._videoFeederMode = null
+		try {
+			this._engine?.releaseVideoFrameBuffer?.()
+		} catch {}
+	}
+
+	private _handleVideoCaptureStart(config: VideoCaptureConfig): void {
+		this._startVideoFeeder(config, false)
+	}
+
+	private _handleVideoCaptureStop(): void {
+		this._stopVideoFeeder('VIDEO', 'camera')
+	}
+
+	private _handleDesktopCaptureStart(config: VideoCaptureConfig): void {
+		this._startVideoFeeder(config, true)
+	}
+
+	private _handleDesktopCaptureStop(): void {
+		this._stopVideoFeeder('SCREEN', 'desktop')
+	}
+
+	private _handleAudioCaptureStart(): void {
+		this._captureStartRequested = true
+		if (this._activeCall?.state === CallState.Active) {
+			this._startAudioFeeder()
+		} else {
+			this._log('[RTC AUDIO] startCaptureJS diterima sebelum active, audio ditahan dulu')
+		}
+	}
+
+	private _handleAudioCaptureStop(): void {
+		this._captureStartRequested = false
+		this._feeder?.stop()
+		this._feeder = null
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
+
+		this._videoFeeder = null
+		if (this._engine && this._capturePtr) {
+			try {
+				this._engine.free(this._capturePtr)
+			} catch {}
+
+			this._capturePtr = 0
+		}
+	}
+}
+
+/** Crea un `VoipClient` y lo conecta al socket dado. */
+export const makeVoipClient = async (socket: SocketClient, config: VoipClientOptions = {}): Promise<VoipClient> => {
+	const client = new VoipClient({ ...config, socket })
+	await client.connect()
+	return client
+}
+
+export default VoipClient
