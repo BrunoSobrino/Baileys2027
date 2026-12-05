@@ -290,6 +290,7 @@ nodeGlobal.babelHelpers = {
 			throw new TypeError('Super expression must either be null or a function')
 		}
 
+		// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- `superClass?.prototype` sería `undefined` con `superClass === null` y `Object.create(undefined)` rompe; con `null` crea el objeto sin prototipo (ayuda de herencia de Babel, conservada tal cual).
 		subClass.prototype = Object.create(superClass && superClass.prototype, {
 			constructor: { value: subClass, writable: true, configurable: true }
 		})
@@ -363,7 +364,7 @@ nodeGlobal.__d = function (name: string, deps: any, factory: any, flags?: unknow
 
 const importDefaultModule = (name: string): any => {
 	const value = nodeGlobal.__r(name)
-	return value && value.__esModule ? value.default : value
+	return value?.__esModule ? value.default : value
 }
 
 const importAllModule = (name: string): any => {
@@ -1237,7 +1238,7 @@ function f(t: any): void {
 				}
 			}
 		} else if (t.cmd === 'cancel') {
-			if (s._pthread_self && s._pthread_self()) {
+			if (s._pthread_self?.()) {
 				if (s.__emscripten_thread_exit) {
 					s.__emscripten_thread_exit(-1)
 				}
