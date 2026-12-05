@@ -46,11 +46,19 @@ export const MapQueryStatus = Object.freeze({ FETCHING: 'FETCHING', FETCHED: 'FE
 export type MapQueryStatusValue = (typeof MapQueryStatus)[keyof typeof MapQueryStatus]
 export const MapItemMarkerType = Object.freeze({ PIN: 'PIN', RADIUS: 'RADIUS' } as const)
 export type MapItemMarkerTypeValue = (typeof MapItemMarkerType)[keyof typeof MapItemMarkerType]
-export const PlaceDetailsItemType = Object.freeze({ PLACE: 'PLACE', MARKETPLACE_LISTING: 'MARKETPLACE_LISTING' } as const)
+export const PlaceDetailsItemType = Object.freeze({
+	PLACE: 'PLACE',
+	MARKETPLACE_LISTING: 'MARKETPLACE_LISTING'
+} as const)
 export type PlaceDetailsItemTypeValue = (typeof PlaceDetailsItemType)[keyof typeof PlaceDetailsItemType]
 export const PlaceOpeningStatus = Object.freeze({ OPEN: 'OPEN', CLOSED: 'CLOSED' } as const)
 export type PlaceOpeningStatusValue = (typeof PlaceOpeningStatus)[keyof typeof PlaceOpeningStatus]
-export const PlacePriceLevel = Object.freeze({ CHEAP: 'CHEAP', MODERATE: 'MODERATE', EXPENSIVE: 'EXPENSIVE', SPLURGE: 'SPLURGE' } as const)
+export const PlacePriceLevel = Object.freeze({
+	CHEAP: 'CHEAP',
+	MODERATE: 'MODERATE',
+	EXPENSIVE: 'EXPENSIVE',
+	SPLURGE: 'SPLURGE'
+} as const)
 export type PlacePriceLevelValue = (typeof PlacePriceLevel)[keyof typeof PlacePriceLevel]
 
 export const ClippyArtifactType = Object.freeze({ MINI_APP: 'MINI_APP', STATIC_HTML: 'STATIC_HTML' } as const)
@@ -60,7 +68,11 @@ export const SportsLeague = Object.freeze({ NFL: 'NFL', EURO: 'EURO', WORLD_CUP:
 export type SportsLeagueValue = (typeof SportsLeague)[keyof typeof SportsLeague]
 export const SportsGameStatus = Object.freeze({ SCHEDULED: 'SCHEDULED', LIVE: 'LIVE', FINAL: 'FINAL' } as const)
 export type SportsGameStatusValue = (typeof SportsGameStatus)[keyof typeof SportsGameStatus]
-export const SportsSeasonType = Object.freeze({ PRESEASON: 'PRESEASON', REGULAR: 'REGULAR', POSTSEASON: 'POSTSEASON' } as const)
+export const SportsSeasonType = Object.freeze({
+	PRESEASON: 'PRESEASON',
+	REGULAR: 'REGULAR',
+	POSTSEASON: 'POSTSEASON'
+} as const)
 export type SportsSeasonTypeValue = (typeof SportsSeasonType)[keyof typeof SportsSeasonType]
 
 export const CompactEntityType = Object.freeze({
@@ -135,20 +147,36 @@ export const AccountLinkingIntegration = Object.freeze({
 	OUTLOOK_MAIL: 'OUTLOOK_MAIL'
 } as const)
 export type AccountLinkingIntegrationValue = (typeof AccountLinkingIntegration)[keyof typeof AccountLinkingIntegration]
-export const AccountLinkingStatus = Object.freeze({ INITIATED: 'INITIATED', LINKED: 'LINKED', UNLINKED: 'UNLINKED' } as const)
+export const AccountLinkingStatus = Object.freeze({
+	INITIATED: 'INITIATED',
+	LINKED: 'LINKED',
+	UNLINKED: 'UNLINKED'
+} as const)
 export type AccountLinkingStatusValue = (typeof AccountLinkingStatus)[keyof typeof AccountLinkingStatus]
 
 export const CalendarEventOperation = Object.freeze({ CREATE: 'CREATE', UPDATE: 'UPDATE', DELETE: 'DELETE' } as const)
 export type CalendarEventOperationValue = (typeof CalendarEventOperation)[keyof typeof CalendarEventOperation]
-export const CalendarEventState = Object.freeze({ PENDING: 'PENDING', CONFIRMED: 'CONFIRMED', CANCELLED: 'CANCELLED' } as const)
+export const CalendarEventState = Object.freeze({
+	PENDING: 'PENDING',
+	CONFIRMED: 'CONFIRMED',
+	CANCELLED: 'CANCELLED'
+} as const)
 export type CalendarEventStateValue = (typeof CalendarEventState)[keyof typeof CalendarEventState]
 export const WidgetCtaKind = Object.freeze({ CONFIRM: 'CONFIRM', CANCEL: 'CANCEL', OTHER: 'OTHER' } as const)
 export type WidgetCtaKindValue = (typeof WidgetCtaKind)[keyof typeof WidgetCtaKind]
-export const WidgetCtaState = Object.freeze({ PENDING: 'PENDING', CONFIRMED: 'CONFIRMED', CANCELLED: 'CANCELLED' } as const)
+export const WidgetCtaState = Object.freeze({
+	PENDING: 'PENDING',
+	CONFIRMED: 'CONFIRMED',
+	CANCELLED: 'CANCELLED'
+} as const)
 export type WidgetCtaStateValue = (typeof WidgetCtaState)[keyof typeof WidgetCtaState]
 
-export const MultipleResponseLayoutType = Object.freeze({ IN_THREAD: 'IN_THREAD', BOTTOM_SHEET: 'BOTTOM_SHEET' } as const)
-export type MultipleResponseLayoutTypeValue = (typeof MultipleResponseLayoutType)[keyof typeof MultipleResponseLayoutType]
+export const MultipleResponseLayoutType = Object.freeze({
+	IN_THREAD: 'IN_THREAD',
+	BOTTOM_SHEET: 'BOTTOM_SHEET'
+} as const)
+export type MultipleResponseLayoutTypeValue =
+	(typeof MultipleResponseLayoutType)[keyof typeof MultipleResponseLayoutType]
 
 export const ThreadSurfingEntityType = Object.freeze({
 	CELEBRITY: 'CELEBRITY',
@@ -159,7 +187,10 @@ export const ThreadSurfingEntityType = Object.freeze({
 	TV_SHOWS: 'TV_SHOWS'
 } as const)
 export type ThreadSurfingEntityTypeValue = (typeof ThreadSurfingEntityType)[keyof typeof ThreadSurfingEntityType]
-export const ThreadSurfingActionType = Object.freeze({ AI_LOOKUP: 'AI_LOOKUP', CONTEXTUAL_MENU: 'CONTEXTUAL_MENU' } as const)
+export const ThreadSurfingActionType = Object.freeze({
+	AI_LOOKUP: 'AI_LOOKUP',
+	CONTEXTUAL_MENU: 'CONTEXTUAL_MENU'
+} as const)
 export type ThreadSurfingActionTypeValue = (typeof ThreadSurfingActionType)[keyof typeof ThreadSurfingActionType]
 
 export const MediaShape = Object.freeze({ CIRCLE: 'CIRCLE', SQUARE: 'SQUARE', VERTICAL: 'VERTICAL' } as const)
@@ -170,7 +201,11 @@ export const MediaVerticalAlignment = Object.freeze({ TOP: 'TOP', CENTER: 'CENTE
 export type MediaVerticalAlignmentValue = (typeof MediaVerticalAlignment)[keyof typeof MediaVerticalAlignment]
 export const AddonActionAlignment = Object.freeze({ START: 'START', END: 'END' } as const)
 export type AddonActionAlignmentValue = (typeof AddonActionAlignment)[keyof typeof AddonActionAlignment]
-export const ImageAssetQueryStatus = Object.freeze({ FETCHING: 'FETCHING', FETCHED: 'FETCHED', FAILED: 'FAILED' } as const)
+export const ImageAssetQueryStatus = Object.freeze({
+	FETCHING: 'FETCHING',
+	FETCHED: 'FETCHED',
+	FAILED: 'FAILED'
+} as const)
 export type ImageAssetQueryStatusValue = (typeof ImageAssetQueryStatus)[keyof typeof ImageAssetQueryStatus]
 
 export const CodeBlockType = Object.freeze({
@@ -193,7 +228,8 @@ export const FollowUpSuggestionCategory = Object.freeze({
 	SCENE: 'SCENE',
 	STYLE: 'STYLE'
 } as const)
-export type FollowUpSuggestionCategoryValue = (typeof FollowUpSuggestionCategory)[keyof typeof FollowUpSuggestionCategory]
+export type FollowUpSuggestionCategoryValue =
+	(typeof FollowUpSuggestionCategory)[keyof typeof FollowUpSuggestionCategory]
 
 export const InformTreatmentRenderingType = Object.freeze({
 	GEOBLOCK: 'GEOBLOCK',
@@ -202,12 +238,18 @@ export const InformTreatmentRenderingType = Object.freeze({
 	POST_LABEL: 'POST_LABEL',
 	WARNING_SCREENS: 'WARNING_SCREENS'
 } as const)
-export type InformTreatmentRenderingTypeValue = (typeof InformTreatmentRenderingType)[keyof typeof InformTreatmentRenderingType]
+export type InformTreatmentRenderingTypeValue =
+	(typeof InformTreatmentRenderingType)[keyof typeof InformTreatmentRenderingType]
 
 export const UnifiedResponseSectionType = Object.freeze({ REASONING: 'REASONING', RESPONDING: 'RESPONDING' } as const)
-export type UnifiedResponseSectionTypeValue = (typeof UnifiedResponseSectionType)[keyof typeof UnifiedResponseSectionType]
-export const UnifiedResponseMessageGroupKind = Object.freeze({ COMMENTARY: 'COMMENTARY', PRIMARY_RESPONSE: 'PRIMARY_RESPONSE' } as const)
-export type UnifiedResponseMessageGroupKindValue = (typeof UnifiedResponseMessageGroupKind)[keyof typeof UnifiedResponseMessageGroupKind]
+export type UnifiedResponseSectionTypeValue =
+	(typeof UnifiedResponseSectionType)[keyof typeof UnifiedResponseSectionType]
+export const UnifiedResponseMessageGroupKind = Object.freeze({
+	COMMENTARY: 'COMMENTARY',
+	PRIMARY_RESPONSE: 'PRIMARY_RESPONSE'
+} as const)
+export type UnifiedResponseMessageGroupKindValue =
+	(typeof UnifiedResponseMessageGroupKind)[keyof typeof UnifiedResponseMessageGroupKind]
 
 // AddonActionType se importa de ./airich-sections.js (en el original venía de
 // extras.js). Sus valores: COPY_TO_CLIPBOARD, SEND_TO_CHAT, FOLLOW_UP_PROMPT.
@@ -238,7 +280,7 @@ const layoutSection = (name: string, data: any, viewModelFields: Record<string, 
 
 // `{ url, url_fallback }` o `undefined` si no hay valor.
 const url = (value: string | undefined, fallback?: string): { url: string; url_fallback: string } | undefined =>
-	(value === undefined ? undefined : { url: value, url_fallback: fallback ?? value })
+	value === undefined ? undefined : { url: value, url_fallback: fallback ?? value }
 
 // ─── customSection / lugares / mapa ─────────────────────────────────────────
 
@@ -318,43 +360,50 @@ export const placeItem = ({
 	postalCode,
 	timezone,
 	marketplace
-}: PlaceItemOptions = {}): TypedObject => typed('GenAIPlaceDetailsItem', {
-	id: id === undefined ? undefined : String(id),
-	name,
-	description,
-	image_url: imageUrl,
-	item_type: itemType,
-	category: categoryId === undefined && categoryName === undefined
-		? undefined
-		: typed('GenAIPlaceDetailsItemCategory', { category_id: categoryId, display_name: categoryName }),
-	price_level: priceLevel,
-	opening_status: openingStatus,
-	opening_hours: openingHours?.map(hours => typed('GenAIPlaceDetailsItemOpeningHours', {
-		day: hours.day,
-		time: hours.time,
-		open: hours.open === undefined ? undefined : typed('GenAIPlaceDetailsItemOpeningHoursTime', { time: hours.open }),
-		close: hours.close === undefined ? undefined : typed('GenAIPlaceDetailsItemOpeningHoursTime', { time: hours.close })
-	})),
-	rating: rating === undefined ? undefined : typed('GenAIPlaceDetailsItemRating', { avg_rating: Number(rating) }),
-	address: trimEmpty({
-		latitude,
-		longitude,
-		street_address: streetAddress,
-		street,
-		locality,
-		region,
-		country,
-		postal_code: postalCode,
-		timezone
-	}),
-	marketplace_metadata: marketplace === undefined
-		? undefined
-		: typed('GenAIMarketplaceMetadata', {
-			price: marketplace.price,
-			sale_price: marketplace.salePrice,
-			is_unavailable: marketplace.unavailable
-		})
-})
+}: PlaceItemOptions = {}): TypedObject =>
+	typed('GenAIPlaceDetailsItem', {
+		id: id === undefined ? undefined : String(id),
+		name,
+		description,
+		image_url: imageUrl,
+		item_type: itemType,
+		category:
+			categoryId === undefined && categoryName === undefined
+				? undefined
+				: typed('GenAIPlaceDetailsItemCategory', { category_id: categoryId, display_name: categoryName }),
+		price_level: priceLevel,
+		opening_status: openingStatus,
+		opening_hours: openingHours?.map(hours =>
+			typed('GenAIPlaceDetailsItemOpeningHours', {
+				day: hours.day,
+				time: hours.time,
+				open:
+					hours.open === undefined ? undefined : typed('GenAIPlaceDetailsItemOpeningHoursTime', { time: hours.open }),
+				close:
+					hours.close === undefined ? undefined : typed('GenAIPlaceDetailsItemOpeningHoursTime', { time: hours.close })
+			})
+		),
+		rating: rating === undefined ? undefined : typed('GenAIPlaceDetailsItemRating', { avg_rating: Number(rating) }),
+		address: trimEmpty({
+			latitude,
+			longitude,
+			street_address: streetAddress,
+			street,
+			locality,
+			region,
+			country,
+			postal_code: postalCode,
+			timezone
+		}),
+		marketplace_metadata:
+			marketplace === undefined
+				? undefined
+				: typed('GenAIMarketplaceMetadata', {
+						price: marketplace.price,
+						sale_price: marketplace.salePrice,
+						is_unavailable: marketplace.unavailable
+					})
+	})
 
 export interface MapSectionOptions {
 	items?: any[]
@@ -365,15 +414,28 @@ export interface MapSectionOptions {
 }
 
 /** Sección de mapa. */
-export const mapSection = ({ items = [], motivation, staticMapUrl, staticMapDarkUrl, queryStatus = MapQueryStatus.FETCHED }: MapSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIMapPrimitive', {
-		map_query_status: queryStatus,
-		static_map: staticMapUrl === undefined
-			? undefined
-			: typed('GenAIMapItemStaticMap', { default_url: staticMapUrl, dark_theme_url: staticMapDarkUrl ?? staticMapUrl }),
-		items,
-		motivation
-	})) as MetaAISection
+export const mapSection = ({
+	items = [],
+	motivation,
+	staticMapUrl,
+	staticMapDarkUrl,
+	queryStatus = MapQueryStatus.FETCHED
+}: MapSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIMapPrimitive', {
+			map_query_status: queryStatus,
+			static_map:
+				staticMapUrl === undefined
+					? undefined
+					: typed('GenAIMapItemStaticMap', {
+							default_url: staticMapUrl,
+							dark_theme_url: staticMapDarkUrl ?? staticMapUrl
+						}),
+			items,
+			motivation
+		})
+	) as MetaAISection
 
 /** Pide permiso de ubicación. */
 export const locationPermissionSection = (placeholder = ''): MetaAISection =>
@@ -426,63 +488,78 @@ export interface SportsSectionOptions {
 	contentTypename?: string
 }
 
-const sportsTeam = (team: SportsTeamOptions = {}): TypedObject => typed('GenAISportsTeam', {
-	name: team.name,
-	abbreviation: team.abbreviation,
-	country_code: team.countryCode,
-	icon: team.icon === undefined ? undefined : typed('GenAISportsTeamIcon', { image: url(team.icon, team.iconFallback) })
-})
+const sportsTeam = (team: SportsTeamOptions = {}): TypedObject =>
+	typed('GenAISportsTeam', {
+		name: team.name,
+		abbreviation: team.abbreviation,
+		country_code: team.countryCode,
+		icon:
+			team.icon === undefined ? undefined : typed('GenAISportsTeamIcon', { image: url(team.icon, team.iconFallback) })
+	})
 
-const sportsRecord = (record: SportsTeamRecord | undefined): TypedObject | undefined => (record === undefined
-	? undefined
-	: typed('GenAISportsTeamRecord', { wins: record.wins, losses: record.losses, ties: record.ties }))
+const sportsRecord = (record: SportsTeamRecord | undefined): TypedObject | undefined =>
+	record === undefined
+		? undefined
+		: typed('GenAISportsTeamRecord', { wins: record.wins, losses: record.losses, ties: record.ties })
 
 /** Sección de deportes (equipos, marcador). Exige `gameId`: el widget se identifica por él. */
-export const sportsSection = ({
-	gameId,
-	league = SportsLeague.NFL,
-	status = SportsGameStatus.SCHEDULED,
-	statusDetail,
-	startTime,
-	venue,
-	group,
-	groupName,
-	homeTeam,
-	awayTeam,
-	homeScore,
-	awayScore,
-	homeRecord,
-	awayRecord,
-	seasonType,
-	week,
-	contentTypename = 'GenAIAmericanFootballGameContent'
-}: SportsSectionOptions = {} as SportsSectionOptions): MetaAISection => {
+export const sportsSection = (
+	{
+		gameId,
+		league = SportsLeague.NFL,
+		status = SportsGameStatus.SCHEDULED,
+		statusDetail,
+		startTime,
+		venue,
+		group,
+		groupName,
+		homeTeam,
+		awayTeam,
+		homeScore,
+		awayScore,
+		homeRecord,
+		awayRecord,
+		seasonType,
+		week,
+		contentTypename = 'GenAIAmericanFootballGameContent'
+	}: SportsSectionOptions = {} as SportsSectionOptions
+): MetaAISection => {
 	if (!gameId) {
 		throw new TypeError('sportsSection requires gameId, the widget is keyed on it')
 	}
-	return AIRich.newLayout('Single', typed('GenAISportsWidgetPrimitive', {
-		game_id: String(gameId),
-		league,
-		status,
-		status_detail: statusDetail,
-		start_time_utc_seconds: startTime === undefined ? undefined : Number(startTime),
-		venue: venue === undefined
-			? undefined
-			: typed('GenAISportsVenue', { name: venue.name, city: venue.city, state: venue.state, country: venue.country }),
-		group: group === undefined && groupName === undefined
-			? undefined
-			: typed('GenAISportsGroup', { group_name: groupName ?? group }),
-		content: typed(contentTypename, {
-			home_team: homeTeam === undefined ? undefined : sportsTeam(homeTeam),
-			away_team: awayTeam === undefined ? undefined : sportsTeam(awayTeam),
-			home_score: homeScore,
-			away_score: awayScore,
-			home_record: sportsRecord(homeRecord),
-			away_record: sportsRecord(awayRecord),
-			season_type: seasonType,
-			week
+	return AIRich.newLayout(
+		'Single',
+		typed('GenAISportsWidgetPrimitive', {
+			game_id: String(gameId),
+			league,
+			status,
+			status_detail: statusDetail,
+			start_time_utc_seconds: startTime === undefined ? undefined : Number(startTime),
+			venue:
+				venue === undefined
+					? undefined
+					: typed('GenAISportsVenue', {
+							name: venue.name,
+							city: venue.city,
+							state: venue.state,
+							country: venue.country
+						}),
+			group:
+				group === undefined && groupName === undefined
+					? undefined
+					: typed('GenAISportsGroup', { group_name: groupName ?? group }),
+			content: typed(contentTypename, {
+				home_team: homeTeam === undefined ? undefined : sportsTeam(homeTeam),
+				away_team: awayTeam === undefined ? undefined : sportsTeam(awayTeam),
+				home_score: homeScore,
+				away_score: awayScore,
+				home_record: sportsRecord(homeRecord),
+				away_record: sportsRecord(awayRecord),
+				season_type: seasonType,
+				week
+			})
 		})
-	})) as MetaAISection
+	) as MetaAISection
 }
 
 // ─── Vídeo / recordatorio / comentario / entidad compacta ───────────────────
@@ -520,24 +597,30 @@ export const videoSection = ({
 	sourceApp,
 	progressiveUrls = [],
 	dashManifests = []
-}: VideoSectionOptions = {}): MetaAISection => AIRich.newLayout('Single', typed('GenAIVideoPrimitive', {
-	post_id: postId === undefined ? undefined : String(postId),
-	reels_title: title,
-	reels_url: reelsUrl,
-	thumbnail_url: thumbnailUrl,
-	creator,
-	avatar_url: avatarUrl,
-	content_hash: contentHash,
-	likes_count: likes,
-	comments_count: comments,
-	shares_count: shares,
-	is_verified: isVerified,
-	source_app: sourceApp,
-	video_delivery_response: typed('GenAIVideoDeliveryResponse', {
-		progressive_urls: progressiveUrls.map(value => typed('GenAIProgressiveUrlResponse', { progressive_url: value })),
-		dash_manifests: dashManifests.map(value => typed('GenAIDashManifestResponse', { manifest_xml: value }))
-	})
-})) as MetaAISection
+}: VideoSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIVideoPrimitive', {
+			post_id: postId === undefined ? undefined : String(postId),
+			reels_title: title,
+			reels_url: reelsUrl,
+			thumbnail_url: thumbnailUrl,
+			creator,
+			avatar_url: avatarUrl,
+			content_hash: contentHash,
+			likes_count: likes,
+			comments_count: comments,
+			shares_count: shares,
+			is_verified: isVerified,
+			source_app: sourceApp,
+			video_delivery_response: typed('GenAIVideoDeliveryResponse', {
+				progressive_urls: progressiveUrls.map(value =>
+					typed('GenAIProgressiveUrlResponse', { progressive_url: value })
+				),
+				dash_manifests: dashManifests.map(value => typed('GenAIDashManifestResponse', { manifest_xml: value }))
+			})
+		})
+	) as MetaAISection
 
 export interface ReminderSectionOptions {
 	reminderId: string | number
@@ -552,31 +635,36 @@ export interface ReminderSectionOptions {
 }
 
 /** Sección de recordatorio. Exige `reminderId`. */
-export const reminderSection = ({
-	reminderId,
-	title,
-	triggerType,
-	triggerTime,
-	createTime,
-	isDeleted,
-	thumbnailUrl,
-	fullSizeUrl,
-	mediaKey
-}: ReminderSectionOptions = {} as ReminderSectionOptions): MetaAISection => {
+export const reminderSection = (
+	{
+		reminderId,
+		title,
+		triggerType,
+		triggerTime,
+		createTime,
+		isDeleted,
+		thumbnailUrl,
+		fullSizeUrl,
+		mediaKey
+	}: ReminderSectionOptions = {} as ReminderSectionOptions
+): MetaAISection => {
 	if (!reminderId) {
 		throw new TypeError('reminderSection requires reminderId')
 	}
-	return AIRich.newLayout('Single', typed('GenAIReminderPrimitive', {
-		reminder_id: String(reminderId),
-		title,
-		trigger_type: triggerType,
-		trigger_time: triggerTime,
-		create_time: createTime,
-		is_deleted: isDeleted,
-		thumbnail_url: thumbnailUrl,
-		full_size_url: fullSizeUrl,
-		reminder_media_key: mediaKey
-	})) as MetaAISection
+	return AIRich.newLayout(
+		'Single',
+		typed('GenAIReminderPrimitive', {
+			reminder_id: String(reminderId),
+			title,
+			trigger_type: triggerType,
+			trigger_time: triggerTime,
+			create_time: createTime,
+			is_deleted: isDeleted,
+			thumbnail_url: thumbnailUrl,
+			full_size_url: fullSizeUrl,
+			reminder_media_key: mediaKey
+		})
+	) as MetaAISection
 }
 
 export interface CommentSectionOptions {
@@ -600,16 +688,20 @@ export const commentSection = ({
 	likes,
 	replies,
 	isVerified
-}: CommentSectionOptions = {}): MetaAISection => AIRich.newLayout('Single', typed('GenAICommentPrimitive', {
-	comment_text: text,
-	comment_url: commentUrl,
-	actor_name: actorName,
-	profile_image: profileImage,
-	subtitle,
-	likes_count: likes,
-	replies_count: replies,
-	is_verified: isVerified
-})) as MetaAISection
+}: CommentSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAICommentPrimitive', {
+			comment_text: text,
+			comment_url: commentUrl,
+			actor_name: actorName,
+			profile_image: profileImage,
+			subtitle,
+			likes_count: likes,
+			replies_count: replies,
+			is_verified: isVerified
+		})
+	) as MetaAISection
 
 export interface CompactEntitySectionOptions {
 	title?: string
@@ -634,17 +726,21 @@ export const compactEntitySection = ({
 	entityType = CompactEntityType.PERSON,
 	actionType,
 	isVerified
-}: CompactEntitySectionOptions = {}): MetaAISection => AIRich.newLayout('Single', typed('GenAICompactEntityPrimitive', {
-	title,
-	subtitle,
-	secondary_subtitle: secondarySubtitle,
-	image,
-	entity_id: entityId === undefined ? undefined : String(entityId),
-	entity_url: entityUrl,
-	entity_type: entityType,
-	action_type: actionType,
-	is_verified: isVerified
-})) as MetaAISection
+}: CompactEntitySectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAICompactEntityPrimitive', {
+			title,
+			subtitle,
+			secondary_subtitle: secondarySubtitle,
+			image,
+			entity_id: entityId === undefined ? undefined : String(entityId),
+			entity_url: entityUrl,
+			entity_type: entityType,
+			action_type: actionType,
+			is_verified: isVerified
+		})
+	) as MetaAISection
 
 // ─── Lista de acciones ──────────────────────────────────────────────────────
 
@@ -658,7 +754,14 @@ export interface ActionListRowOptions {
 }
 
 /** Fila de lista de acciones. */
-export const actionListRow = ({ title, subtitle, action, icon, url: rowUrl, rowType = ActionListRowType.ACTION }: ActionListRowOptions = {}): TypedObject =>
+export const actionListRow = ({
+	title,
+	subtitle,
+	action,
+	icon,
+	url: rowUrl,
+	rowType = ActionListRowType.ACTION
+}: ActionListRowOptions = {}): TypedObject =>
 	typed('GenAIActionListRow', {
 		title,
 		subtitle,
@@ -684,7 +787,15 @@ export interface PlannerOptions {
 	responseId?: string
 }
 
-const plannerFields = ({ sources = [], steps = [], queryUrl, queryFavicon, searchEngine, facepileFavicons = [], responseId }: PlannerOptions = {}): Record<string, any> => ({
+const plannerFields = ({
+	sources = [],
+	steps = [],
+	queryUrl,
+	queryFavicon,
+	searchEngine,
+	facepileFavicons = [],
+	responseId
+}: PlannerOptions = {}): Record<string, any> => ({
 	response_id: responseId,
 	sources,
 	steps,
@@ -701,13 +812,15 @@ export interface PlannerStepOptions {
 }
 
 /** Paso del planificador de búsqueda. */
-export const plannerStep = ({ title, instruction, status = SearchPlannerStepStatus.PLANNED }: PlannerStepOptions = {}): TypedObject =>
+export const plannerStep = ({
+	title,
+	instruction,
+	status = SearchPlannerStepStatus.PLANNED
+}: PlannerStepOptions = {}): TypedObject =>
 	typed('GenAISearchPlannerStep', {
 		title,
 		status,
-		instruction: instruction === undefined
-			? undefined
-			: typed('GenAISearchPlannerInstruction', { text: instruction })
+		instruction: instruction === undefined ? undefined : typed('GenAISearchPlannerInstruction', { text: instruction })
 	})
 
 /** Planificador de búsqueda. */
@@ -726,13 +839,21 @@ export interface PlannerSnippetSectionOptions {
 }
 
 /** Fragmento de progreso del plan. */
-export const plannerSnippetSection = ({ header, currentStep, totalSteps, status = SearchPlannerStepStatus.IN_PROGRESS }: PlannerSnippetSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAISearchPlannerStepSnippetPrimitive', {
-		header,
-		current_step: currentStep,
-		total_steps: totalSteps,
-		status
-	})) as MetaAISection
+export const plannerSnippetSection = ({
+	header,
+	currentStep,
+	totalSteps,
+	status = SearchPlannerStepStatus.IN_PROGRESS
+}: PlannerSnippetSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAISearchPlannerStepSnippetPrimitive', {
+			header,
+			current_step: currentStep,
+			total_steps: totalSteps,
+			status
+		})
+	) as MetaAISection
 
 export interface ChainOfThoughtSectionOptions {
 	header?: string
@@ -743,14 +864,23 @@ export interface ChainOfThoughtSectionOptions {
 }
 
 /** Cadena de pensamiento. */
-export const chainOfThoughtSection = ({ header, subtitle, plannerState, imageArtifacts, text }: ChainOfThoughtSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIChainOfThoughtStepPrimitive', {
-		header,
-		subtitle,
-		planner_state: plannerState,
-		image_artifacts: imageArtifacts,
-		markdown_text: text === undefined ? undefined : typed('GenAIChainOfThoughtStepMarkdownText', { text })
-	})) as MetaAISection
+export const chainOfThoughtSection = ({
+	header,
+	subtitle,
+	plannerState,
+	imageArtifacts,
+	text
+}: ChainOfThoughtSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIChainOfThoughtStepPrimitive', {
+			header,
+			subtitle,
+			planner_state: plannerState,
+			image_artifacts: imageArtifacts,
+			markdown_text: text === undefined ? undefined : typed('GenAIChainOfThoughtStepMarkdownText', { text })
+		})
+	) as MetaAISection
 
 export interface SearchAdSectionOptions {
 	storyId?: string | number
@@ -761,14 +891,23 @@ export interface SearchAdSectionOptions {
 }
 
 /** Anuncio en búsqueda. */
-export const searchAdSection = ({ storyId, actorName, actorImageUrl, imageUrl, message }: SearchAdSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAISearchAdPrimitive', {
-		story_id: storyId === undefined ? undefined : String(storyId),
-		actor_name: actorName,
-		actor_image_url: actorImageUrl,
-		image_url: imageUrl,
-		message
-	})) as MetaAISection
+export const searchAdSection = ({
+	storyId,
+	actorName,
+	actorImageUrl,
+	imageUrl,
+	message
+}: SearchAdSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAISearchAdPrimitive', {
+			story_id: storyId === undefined ? undefined : String(storyId),
+			actor_name: actorName,
+			actor_image_url: actorImageUrl,
+			image_url: imageUrl,
+			message
+		})
+	) as MetaAISection
 
 // ─── Transparencia ──────────────────────────────────────────────────────────
 
@@ -795,12 +934,19 @@ export interface TransparencySectionOptions {
 }
 
 /** Sección de transparencia. */
-export const transparencySection = ({ annotation, signals = [], responseId }: TransparencySectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIP13NTransparencyPrimitive', {
-		annotation,
-		signals: typed('GenAIP13nUiSignals', { signals }),
-		response_id: responseId
-	})) as MetaAISection
+export const transparencySection = ({
+	annotation,
+	signals = [],
+	responseId
+}: TransparencySectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIP13NTransparencyPrimitive', {
+			annotation,
+			signals: typed('GenAIP13nUiSignals', { signals }),
+			response_id: responseId
+		})
+	) as MetaAISection
 
 // ─── Consentimiento profesional / vinculación de cuentas ────────────────────
 
@@ -843,25 +989,29 @@ export const professionalConsentSection = ({
 	originalPrompt,
 	learnMoreLabel,
 	learnMoreUrl
-}: ProfessionalConsentSectionOptions = {}): MetaAISection => AIRich.newLayout('Single', typed('GenAIProfessionalConsentPrimitive', {
-	title,
-	body,
-	subtitle,
-	description,
-	status,
-	provider_label: providerLabel,
-	provider_icon_url: providerIconUrl,
-	cta_label: ctaLabel,
-	allowed_label: allowedLabel,
-	allowed_cta_label: allowedCtaLabel,
-	allowed_provider_label: allowedProviderLabel,
-	allowed_description: allowedDescription,
-	primary_label: primaryLabel,
-	secondary_label: secondaryLabel,
-	original_prompt: originalPrompt,
-	learn_more_label: learnMoreLabel,
-	learn_more_url: learnMoreUrl
-})) as MetaAISection
+}: ProfessionalConsentSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIProfessionalConsentPrimitive', {
+			title,
+			body,
+			subtitle,
+			description,
+			status,
+			provider_label: providerLabel,
+			provider_icon_url: providerIconUrl,
+			cta_label: ctaLabel,
+			allowed_label: allowedLabel,
+			allowed_cta_label: allowedCtaLabel,
+			allowed_provider_label: allowedProviderLabel,
+			allowed_description: allowedDescription,
+			primary_label: primaryLabel,
+			secondary_label: secondaryLabel,
+			original_prompt: originalPrompt,
+			learn_more_label: learnMoreLabel,
+			learn_more_url: learnMoreUrl
+		})
+	) as MetaAISection
 
 export interface AccountLinkingAppOptions {
 	label?: string
@@ -871,7 +1021,12 @@ export interface AccountLinkingAppOptions {
 }
 
 /** App para vincular cuenta. */
-export const accountLinkingApp = ({ label, integrationFbid, integrationSlug, iconUrl }: AccountLinkingAppOptions = {}): TypedObject =>
+export const accountLinkingApp = ({
+	label,
+	integrationFbid,
+	integrationSlug,
+	iconUrl
+}: AccountLinkingAppOptions = {}): TypedObject =>
 	typed('GenAI3PAccountLinkingBottomsheetAppItem', {
 		label,
 		integration_fbid: integrationFbid === undefined ? undefined : String(integrationFbid),
@@ -904,18 +1059,22 @@ export const accountLinkingSection = ({
 	integrationStatus = AccountLinkingStatus.UNLINKED,
 	integrationId,
 	apps
-}: AccountLinkingSectionOptions = {}): MetaAISection => AIRich.newLayout('Single', typed('GenAI3PAccountLinkingUpsellPrimitive', {
-	title,
-	subtitle,
-	image_url: imageUrl,
-	cta_label: ctaLabel,
-	cta_url: ctaUrl,
-	original_prompt: originalPrompt,
-	integration_type: integrationType,
-	integration_status: integrationStatus,
-	integration_id: integrationId === undefined ? undefined : String(integrationId),
-	bottomsheet: apps === undefined ? undefined : typed('GenAI3PAccountLinkingBottomsheet', { apps })
-})) as MetaAISection
+}: AccountLinkingSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAI3PAccountLinkingUpsellPrimitive', {
+			title,
+			subtitle,
+			image_url: imageUrl,
+			cta_label: ctaLabel,
+			cta_url: ctaUrl,
+			original_prompt: originalPrompt,
+			integration_type: integrationType,
+			integration_status: integrationStatus,
+			integration_id: integrationId === undefined ? undefined : String(integrationId),
+			bottomsheet: apps === undefined ? undefined : typed('GenAI3PAccountLinkingBottomsheet', { apps })
+		})
+	) as MetaAISection
 
 // ─── Calendario ─────────────────────────────────────────────────────────────
 
@@ -947,19 +1106,22 @@ export const calendarEvent = ({
 	recurrenceText,
 	deeplink,
 	attendees = []
-}: CalendarEventOptions = {}): TypedObject => typed('GenAI3PExtCalendarEventItem', {
-	title,
-	start_time: startTime,
-	end_time: endTime,
-	location,
-	description,
-	recurrence_text: recurrenceText,
-	deeplink,
-	attendees: attendees.map(attendee => typed('GenAI3PExtCalendarAttendee', {
-		email: attendee.email,
-		display_name: attendee.displayName ?? attendee.name
-	}))
-})
+}: CalendarEventOptions = {}): TypedObject =>
+	typed('GenAI3PExtCalendarEventItem', {
+		title,
+		start_time: startTime,
+		end_time: endTime,
+		location,
+		description,
+		recurrence_text: recurrenceText,
+		deeplink,
+		attendees: attendees.map(attendee =>
+			typed('GenAI3PExtCalendarAttendee', {
+				email: attendee.email,
+				display_name: attendee.displayName ?? attendee.name
+			})
+		)
+	})
 
 export interface CalendarWidgetDateSection {
 	date?: string
@@ -984,23 +1146,36 @@ export interface CalendarWidgetSectionOptions {
 }
 
 /** Widget de calendario con CTAs. */
-export const calendarWidgetSection = ({ title, iconUrls = [], sections = [], ctas = [], toast }: CalendarWidgetSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAI3PExtWidgetPrimitive', {
-		header: typed('GenAI3PExtWidgetStandardHeader', { title, leading_items: iconUrls }),
-		sections: sections.map(section => typed('GenAI3PExtCalendarDateSection', {
-			date: section.date,
-			events: typed('GenAI3PExtCalendarEventList', { events: section.events ?? [] })
-		})),
-		ctas: ctas.map(cta => typed('GenAI3PExtWidgetCTA', {
-			label: cta.label,
-			kind: cta.kind ?? WidgetCtaKind.CONFIRM,
-			state: cta.state ?? WidgetCtaState.PENDING,
-			tool_call_id: cta.toolCallId,
-			tool_name: cta.toolName,
-			analytics_action: cta.analyticsAction
-		})),
-		toast: toast === undefined ? undefined : typed('GenAI3PExtWidgetToast', { label: toast })
-	})) as MetaAISection
+export const calendarWidgetSection = ({
+	title,
+	iconUrls = [],
+	sections = [],
+	ctas = [],
+	toast
+}: CalendarWidgetSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAI3PExtWidgetPrimitive', {
+			header: typed('GenAI3PExtWidgetStandardHeader', { title, leading_items: iconUrls }),
+			sections: sections.map(section =>
+				typed('GenAI3PExtCalendarDateSection', {
+					date: section.date,
+					events: typed('GenAI3PExtCalendarEventList', { events: section.events ?? [] })
+				})
+			),
+			ctas: ctas.map(cta =>
+				typed('GenAI3PExtWidgetCTA', {
+					label: cta.label,
+					kind: cta.kind ?? WidgetCtaKind.CONFIRM,
+					state: cta.state ?? WidgetCtaState.PENDING,
+					tool_call_id: cta.toolCallId,
+					tool_name: cta.toolName,
+					analytics_action: cta.analyticsAction
+				})
+			),
+			toast: toast === undefined ? undefined : typed('GenAI3PExtWidgetToast', { label: toast })
+		})
+	) as MetaAISection
 
 // ─── Sugerencias / medios / fuentes ─────────────────────────────────────────
 
@@ -1014,15 +1189,25 @@ export interface ChainingSuggestionSectionOptions {
 }
 
 /** Sugerencia encadenada (tocar → nuevo turno con ese prompt). */
-export const chainingSuggestionSection = ({ promptText, title, imageUri, externalConversationId, topic, cardId }: ChainingSuggestionSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIChainingSuggestionPrimitive', {
-		prompt_text: promptText,
-		title,
-		image_uri: imageUri,
-		external_conversation_id: externalConversationId,
-		topic,
-		card_id: cardId
-	})) as MetaAISection
+export const chainingSuggestionSection = ({
+	promptText,
+	title,
+	imageUri,
+	externalConversationId,
+	topic,
+	cardId
+}: ChainingSuggestionSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIChainingSuggestionPrimitive', {
+			prompt_text: promptText,
+			title,
+			image_uri: imageUri,
+			external_conversation_id: externalConversationId,
+			topic,
+			card_id: cardId
+		})
+	) as MetaAISection
 
 export interface FollowUpPill {
 	promptText?: string
@@ -1050,19 +1235,25 @@ export const mediaItem = ({
 	contentHash,
 	assetQueryStatus = ImageAssetQueryStatus.FETCHED,
 	followUpPills = []
-}: MediaItemOptions = {}): TypedObject => typed('GenAIMediaItem', {
-	preview_image: url(previewUrl),
-	full_image: url(fullUrl),
-	dark_mode_preview_image: url(darkPreviewUrl),
-	dark_mode_full_image: url(darkFullUrl),
-	source,
-	content_hash: contentHash,
-	asset_query_status: assetQueryStatus,
-	follow_up_pills: followUpPills.map(pill => typed('GenAIFollowUpSuggestionPillPrimitive', {
-		prompt_text: typeof pill === 'string' ? pill : pill.promptText,
-		category: typeof pill === 'string' ? FollowUpSuggestionCategory.OTHER : pill.category ?? FollowUpSuggestionCategory.OTHER
-	}))
-})
+}: MediaItemOptions = {}): TypedObject =>
+	typed('GenAIMediaItem', {
+		preview_image: url(previewUrl),
+		full_image: url(fullUrl),
+		dark_mode_preview_image: url(darkPreviewUrl),
+		dark_mode_full_image: url(darkFullUrl),
+		source,
+		content_hash: contentHash,
+		asset_query_status: assetQueryStatus,
+		follow_up_pills: followUpPills.map(pill =>
+			typed('GenAIFollowUpSuggestionPillPrimitive', {
+				prompt_text: typeof pill === 'string' ? pill : pill.promptText,
+				category:
+					typeof pill === 'string'
+						? FollowUpSuggestionCategory.OTHER
+						: (pill.category ?? FollowUpSuggestionCategory.OTHER)
+			})
+		)
+	})
 
 /** Rejilla de medios (layout `Grid`). */
 export const mediaGridSection = (items: TypedObject[] = []): MetaAISection =>
@@ -1078,13 +1269,18 @@ export interface ContextualSource {
 
 /** Fuentes contextuales. */
 export const contextualSourcesSection = (sources: ContextualSource[] = []): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIContextualSourcesViewModel', {
-		contextual_sources: sources.map(source => trimEmpty({
-			uri: source.uri ?? source.url,
-			display_name: source.displayName ?? source.title,
-			favicon_uri: source.favicon
-		}))
-	})) as MetaAISection
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIContextualSourcesViewModel', {
+			contextual_sources: sources.map(source =>
+				trimEmpty({
+					uri: source.uri ?? source.url,
+					display_name: source.displayName ?? source.title,
+					favicon_uri: source.favicon
+				})
+			)
+		})
+	) as MetaAISection
 
 // ─── Entidades (hilos, social, lugar, producto) ────────────────────────────
 
@@ -1100,14 +1296,20 @@ export interface ThreadSurfingItemOptions {
 }
 
 /** Ítem de navegación por hilos. */
-export const threadSurfingItem = ({ entity, entityType = ThreadSurfingEntityType.INFO_TERM, prompts = [] }: ThreadSurfingItemOptions = {}): TypedObject =>
+export const threadSurfingItem = ({
+	entity,
+	entityType = ThreadSurfingEntityType.INFO_TERM,
+	prompts = []
+}: ThreadSurfingItemOptions = {}): TypedObject =>
 	typed('GenAIThreadSurfingItem', {
 		entity,
 		entity_type: entityType,
-		prompts: prompts.map((prompt, index) => typed('GenAIThreadSurfingPrompt', {
-			prompt: typeof prompt === 'string' ? prompt : prompt.prompt,
-			prompt_id: typeof prompt === 'string' ? String(index) : String(prompt.promptId ?? index)
-		}))
+		prompts: prompts.map((prompt, index) =>
+			typed('GenAIThreadSurfingPrompt', {
+				prompt: typeof prompt === 'string' ? prompt : prompt.prompt,
+				prompt_id: typeof prompt === 'string' ? String(index) : String(prompt.promptId ?? index)
+			})
+		)
 	})
 
 export interface SocialEntityItemOptions {
@@ -1121,7 +1323,15 @@ export interface SocialEntityItemOptions {
 }
 
 /** Entidad social. */
-export const socialEntityItem = ({ entityId, name, fullName, pictureUrl, entityUrl, entityType, isVerified }: SocialEntityItemOptions = {}): TypedObject =>
+export const socialEntityItem = ({
+	entityId,
+	name,
+	fullName,
+	pictureUrl,
+	entityUrl,
+	entityType,
+	isVerified
+}: SocialEntityItemOptions = {}): TypedObject =>
 	typed('GenAISocialEntityItem', {
 		entity_id: entityId === undefined ? undefined : String(entityId),
 		entity_name: name,
@@ -1175,19 +1385,20 @@ export const productEntityItem = ({
 	sourceType = ProductSourceType.CATALOG,
 	isUnavailable,
 	adTrackingCode
-}: ProductEntityItemOptions = {}): TypedObject => typed('GenAIProductEntityItem', {
-	product_id: productId === undefined ? undefined : String(productId),
-	title,
-	product_url: productUrl,
-	image: url(imageUrl),
-	additional_images: additionalImages.map(value => url(value)),
-	price,
-	sale_price: salePrice,
-	brand,
-	source_type: sourceType,
-	is_unavailable: isUnavailable,
-	ad_tracking_code: adTrackingCode
-})
+}: ProductEntityItemOptions = {}): TypedObject =>
+	typed('GenAIProductEntityItem', {
+		product_id: productId === undefined ? undefined : String(productId),
+		title,
+		product_url: productUrl,
+		image: url(imageUrl),
+		additional_images: additionalImages.map(value => url(value)),
+		price,
+		sale_price: salePrice,
+		brand,
+		source_type: sourceType,
+		is_unavailable: isUnavailable,
+		ad_tracking_code: adTrackingCode
+	})
 
 export interface SideBySideSurveyItemOptions {
 	surveyId?: string | number
@@ -1210,16 +1421,17 @@ export const sideBySideSurveyItem = ({
 	simonSessionFbid,
 	tessaSessionFbid,
 	testArmName
-}: SideBySideSurveyItemOptions = {}): TypedObject => typed('GenAISideBySideSurveyItem', {
-	survey_id: surveyId === undefined ? undefined : String(surveyId),
-	thread_id: threadId === undefined ? undefined : String(threadId),
-	bot_id: botId === undefined ? undefined : String(botId),
-	response_otid: responseOtid,
-	response_timestamp_ms: responseTimestampMs,
-	simon_session_fbid: simonSessionFbid,
-	tessa_session_fbid: tessaSessionFbid,
-	test_arm_name: testArmName
-})
+}: SideBySideSurveyItemOptions = {}): TypedObject =>
+	typed('GenAISideBySideSurveyItem', {
+		survey_id: surveyId === undefined ? undefined : String(surveyId),
+		thread_id: threadId === undefined ? undefined : String(threadId),
+		bot_id: botId === undefined ? undefined : String(botId),
+		response_otid: responseOtid,
+		response_timestamp_ms: responseTimestampMs,
+		simon_session_fbid: simonSessionFbid,
+		tessa_session_fbid: tessaSessionFbid,
+		test_arm_name: testArmName
+	})
 
 // ─── Respuestas múltiples / Bloom / addon actions ───────────────────────────
 
@@ -1229,8 +1441,10 @@ export interface MultipleResponseSectionOptions {
 }
 
 /** Varias respuestas (encuesta). */
-export const multipleResponseSection = (responses: any[] = [], { layoutType = MultipleResponseLayoutType.IN_THREAD, survey }: MultipleResponseSectionOptions = {}): MetaAISection =>
-	layoutSection('MultipleResponse', responses, { layout_type: layoutType, survey_metadata: survey })
+export const multipleResponseSection = (
+	responses: any[] = [],
+	{ layoutType = MultipleResponseLayoutType.IN_THREAD, survey }: MultipleResponseSectionOptions = {}
+): MetaAISection => layoutSection('MultipleResponse', responses, { layout_type: layoutType, survey_metadata: survey })
 
 /** Tarjeta Bloom de IG (`IGSuggestedBloomCard`). */
 export const bloomCardSection = (primitives: any[] = []): MetaAISection =>
@@ -1249,16 +1463,25 @@ export interface AddonActionSectionOptions {
  * pie (`GenAIFooterActionPrimitive`) no se pueden usar aquí: dejan el botón
  * vacío y el destinatario cierra el mensaje de forma forzosa.
  */
-export const addonActionSection = (primitives: TypedObject[] = [], { actionType, alignment = AddonActionAlignment.END }: AddonActionSectionOptions): MetaAISection => {
+export const addonActionSection = (
+	primitives: TypedObject[] = [],
+	{ actionType, alignment = AddonActionAlignment.END }: AddonActionSectionOptions
+): MetaAISection => {
 	if (!Object.values(AddonActionType).includes(actionType)) {
 		throw new TypeError('addonActionSection actionType must be one of ' + Object.values(AddonActionType).join(', '))
 	}
 	if (!Array.isArray(primitives) || primitives.length === 0) {
-		throw new TypeError('addonActionSection needs at least one overlay button primitive; an empty AddonAction overlay force-closes the recipient')
+		throw new TypeError(
+			'addonActionSection needs at least one overlay button primitive; an empty AddonAction overlay force-closes the recipient'
+		)
 	}
 	for (const primitive of primitives) {
 		if (primitive && ADDON_ACTION_UNSUPPORTED_PRIMITIVES.includes(primitive.__typename)) {
-			throw new TypeError('addonActionSection cannot render ' + primitive.__typename + '; AddonAction is an overlay whose buttons need a label or icon, and this primitive leaves the button empty so the recipient force-closes. Forward a real Meta AI AddonAction with forwardRichResponse instead of synthesizing one')
+			throw new TypeError(
+				'addonActionSection cannot render ' +
+					primitive.__typename +
+					'; AddonAction is an overlay whose buttons need a label or icon, and this primitive leaves the button empty so the recipient force-closes. Forward a real Meta AI AddonAction with forwardRichResponse instead of synthesizing one'
+			)
 		}
 	}
 	return layoutSection('AddonAction', primitives, { addon_action_type: actionType, addon_action_alignment: alignment })
@@ -1290,16 +1513,27 @@ export interface QuotaUpsellSectionOptions {
 }
 
 /** Sección de upsell de cuota. */
-export const quotaUpsellSection = ({ title, body, bodyLine1, bodyLine2, meterUsageType, benefitType, buttons = [] }: QuotaUpsellSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIMetaSubsQuotaUpsellPrimitive', {
-		title,
-		body,
-		body_line1: bodyLine1,
-		body_line2: bodyLine2,
-		meter_usage_type: meterUsageType,
-		benefit_type: benefitType,
-		buttons: buttons.length ? buttons : undefined
-	})) as MetaAISection
+export const quotaUpsellSection = ({
+	title,
+	body,
+	bodyLine1,
+	bodyLine2,
+	meterUsageType,
+	benefitType,
+	buttons = []
+}: QuotaUpsellSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIMetaSubsQuotaUpsellPrimitive', {
+			title,
+			body,
+			body_line1: bodyLine1,
+			body_line2: bodyLine2,
+			meter_usage_type: meterUsageType,
+			benefit_type: benefitType,
+			buttons: buttons.length ? buttons : undefined
+		})
+	) as MetaAISection
 
 // ─── Quiz ───────────────────────────────────────────────────────────────────
 
@@ -1312,7 +1546,13 @@ export interface QuizQuestionOptions {
 }
 
 /** Pregunta de quiz. */
-export const quizQuestion = ({ question, options = [], correctIndices = [], explanation, hints = [] }: QuizQuestionOptions = {}): TypedObject =>
+export const quizQuestion = ({
+	question,
+	options = [],
+	correctIndices = [],
+	explanation,
+	hints = []
+}: QuizQuestionOptions = {}): TypedObject =>
 	typed('GenAIQuizQuestion', {
 		question,
 		options: options.length ? options : undefined,
@@ -1329,11 +1569,16 @@ export interface QuizSectionOptions {
 
 /** Sección de quiz. Acepta preguntas ya tipadas o en crudo. */
 export const quizSection = ({ title, subject, questions = [] }: QuizSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIQuizPrimitive', {
-		title,
-		subject,
-		questions: questions.map(question => (question && (question as TypedObject).__typename ? question : quizQuestion(question as QuizQuestionOptions)))
-	})) as MetaAISection
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIQuizPrimitive', {
+			title,
+			subject,
+			questions: questions.map(question =>
+				question && (question as TypedObject).__typename ? question : quizQuestion(question as QuizQuestionOptions)
+			)
+		})
+	) as MetaAISection
 
 // ─── Grupo de acciones ──────────────────────────────────────────────────────
 
@@ -1347,7 +1592,14 @@ export interface ActionGroupButtonOptions {
 }
 
 /** Botón de grupo de acciones. */
-export const actionGroupButton = ({ actionId, clientActionId, label, deeplink, deeplinkUrl, androidDeeplinkUrl }: ActionGroupButtonOptions = {}): TypedObject =>
+export const actionGroupButton = ({
+	actionId,
+	clientActionId,
+	label,
+	deeplink,
+	deeplinkUrl,
+	androidDeeplinkUrl
+}: ActionGroupButtonOptions = {}): TypedObject =>
 	typed('GenAIActionButton', {
 		action_id: actionId,
 		client_action_id: clientActionId,
@@ -1364,12 +1616,21 @@ export interface ActionGroupSectionOptions {
 }
 
 /** Grupo de botones de acción. Acepta botones ya tipados o en crudo. */
-export const actionGroupSection = ({ groupId, recommendedActionId, buttons = [] }: ActionGroupSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIActionGroupPrimitive', {
-		group_id: groupId,
-		recommended_action_id: recommendedActionId,
-		buttons: buttons.map(button => (button && (button as TypedObject).__typename ? button : actionGroupButton(button as ActionGroupButtonOptions)))
-	})) as MetaAISection
+export const actionGroupSection = ({
+	groupId,
+	recommendedActionId,
+	buttons = []
+}: ActionGroupSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIActionGroupPrimitive', {
+			group_id: groupId,
+			recommended_action_id: recommendedActionId,
+			buttons: buttons.map(button =>
+				button && (button as TypedObject).__typename ? button : actionGroupButton(button as ActionGroupButtonOptions)
+			)
+		})
+	) as MetaAISection
 
 // ─── Comparativa fusionada ──────────────────────────────────────────────────
 
@@ -1394,7 +1655,16 @@ export interface FusedComparisonColumnOptions {
 }
 
 /** Columna de comparación. Acepta el CTA ya tipado o en crudo. */
-export const fusedComparisonColumn = ({ productId, title, productUrl, merchant, image, price, originalPrice, cta }: FusedComparisonColumnOptions = {}): TypedObject =>
+export const fusedComparisonColumn = ({
+	productId,
+	title,
+	productUrl,
+	merchant,
+	image,
+	price,
+	originalPrice,
+	cta
+}: FusedComparisonColumnOptions = {}): TypedObject =>
 	typed('GenAIFusedComparisonColumn', {
 		product_id: productId === undefined ? undefined : String(productId),
 		title,
@@ -1403,7 +1673,12 @@ export const fusedComparisonColumn = ({ productId, title, productUrl, merchant, 
 		image,
 		price,
 		original_price: originalPrice,
-		cta: cta && (cta as TypedObject).__typename ? cta : cta ? fusedComparisonCta(cta as FusedComparisonCtaOptions) : undefined
+		cta:
+			cta && (cta as TypedObject).__typename
+				? cta
+				: cta
+					? fusedComparisonCta(cta as FusedComparisonCtaOptions)
+					: undefined
 	})
 
 export interface FusedComparisonRowOptions {
@@ -1426,13 +1701,27 @@ export interface FusedComparisonSectionOptions {
 }
 
 /** Tabla comparativa fusionada. Acepta columnas/filas ya tipadas o en crudo. */
-export const fusedComparisonSection = ({ columns = [], rows = [], labelColumnIndex, pinLabelColumn }: FusedComparisonSectionOptions = {}): MetaAISection =>
-	AIRich.newLayout('Single', typed('GenAIFusedComparisonTablePrimitive', {
-		columns: columns.map(column => (column && (column as TypedObject).__typename ? column : fusedComparisonColumn(column as FusedComparisonColumnOptions))),
-		rows: rows.map(row => (row && (row as TypedObject).__typename ? row : fusedComparisonRow(row as FusedComparisonRowOptions))),
-		label_column_index: labelColumnIndex,
-		pin_label_column: pinLabelColumn
-	})) as MetaAISection
+export const fusedComparisonSection = ({
+	columns = [],
+	rows = [],
+	labelColumnIndex,
+	pinLabelColumn
+}: FusedComparisonSectionOptions = {}): MetaAISection =>
+	AIRich.newLayout(
+		'Single',
+		typed('GenAIFusedComparisonTablePrimitive', {
+			columns: columns.map(column =>
+				column && (column as TypedObject).__typename
+					? column
+					: fusedComparisonColumn(column as FusedComparisonColumnOptions)
+			),
+			rows: rows.map(row =>
+				row && (row as TypedObject).__typename ? row : fusedComparisonRow(row as FusedComparisonRowOptions)
+			),
+			label_column_index: labelColumnIndex,
+			pin_label_column: pinLabelColumn
+		})
+	) as MetaAISection
 
 // ─── Verificación y reenvío de respuestas ricas firmadas ────────────────────
 
@@ -1509,7 +1798,10 @@ export const readSignedRichResponse = (msg: any): SignedRichResponse | null => {
  * ECDSA, vía bot-signature.ts). Sin respuesta rica devuelve
  * `{ status: 'failed', reason: 'not a rich response' }`.
  */
-export const verifyRichResponseSignature = (msg: any, { at }: { at?: number } = {}): ReturnType<typeof verifyBotSignature> | { status: string; reason: string } => {
+export const verifyRichResponseSignature = (
+	msg: any,
+	{ at }: { at?: number } = {}
+): ReturnType<typeof verifyBotSignature> | { status: string; reason: string } => {
 	const signed = readSignedRichResponse(msg)
 	if (!signed) {
 		return { status: 'failed', reason: 'not a rich response' }
@@ -1533,7 +1825,14 @@ export const forwardRichResponse = async (
 	sock: SocketClient,
 	jid: string,
 	msg: any,
-	{ quoted, contextInfo, messageId, additionalNodes = [], forwardWrapper = true, ...options }: ForwardRichResponseOptions = {}
+	{
+		quoted,
+		contextInfo,
+		messageId,
+		additionalNodes = [],
+		forwardWrapper = true,
+		...options
+	}: ForwardRichResponseOptions = {}
 ): Promise<WAMessage> => {
 	const signed = readSignedRichResponse(msg)
 	if (!signed) {
@@ -1542,26 +1841,33 @@ export const forwardRichResponse = async (
 	const { richResponseMessage, botMetadata } = signed
 	const relayed: Record<string, any> = {
 		...structuredClone(richResponseMessage),
-		unifiedResponse: signed.unifiedResponseBytes === undefined
-			? richResponseMessage.unifiedResponse
-			: { data: signed.unifiedResponseBytes },
+		unifiedResponse:
+			signed.unifiedResponseBytes === undefined
+				? richResponseMessage.unifiedResponse
+				: { data: signed.unifiedResponseBytes },
 		contextInfo: {
 			...structuredClone(richResponseMessage.contextInfo ?? {}),
 			...(contextInfo ?? {}),
 			...(quoted
 				? {
-					stanzaId: quoted.key?.id ?? quoted.id,
-					participant: quoted.key?.participant ?? quoted.participant ?? quoted.key?.remoteJid,
-					quotedMessage: quoted.message ?? quoted
-				}
+						stanzaId: quoted.key?.id ?? quoted.id,
+						participant: quoted.key?.participant ?? quoted.participant ?? quoted.key?.remoteJid,
+						quotedMessage: quoted.message ?? quoted
+					}
 				: {})
 		}
 	}
 	const content = {
-		...(botMetadata ? { messageContextInfo: structuredClone(msg?.message?.messageContextInfo ?? msg?.messageContextInfo ?? {}) } : {}),
+		...(botMetadata
+			? { messageContextInfo: structuredClone(msg?.message?.messageContextInfo ?? msg?.messageContextInfo ?? {}) }
+			: {}),
 		...AIRich.wrapRichResponse(relayed, forwardWrapper)
 	}
-	const built = generateWAMessageFromContent(jid, content as WAMessageContent, { messageId, ...options } as MessageGenerationOptionsFromContent)
+	const built = generateWAMessageFromContent(
+		jid,
+		content as WAMessageContent,
+		{ messageId, ...options } as MessageGenerationOptionsFromContent
+	)
 	await sock.relayMessage(jid, built.message!, { messageId: built.key.id, additionalNodes })
 	return built
 }
