@@ -36,8 +36,8 @@ import type { WorkerData } from './wasm-engine.js'
 
 const { parentPort, workerData } = workerThreads
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+const workerFile = fileURLToPath(import.meta.url)
+const workerDir = path.dirname(workerFile)
 const _require = createRequire(import.meta.url)
 const typedWorkerData = workerData as WorkerData | undefined
 
@@ -46,7 +46,7 @@ const nodeGlobal = globalThis as unknown as Record<string, any>
 
 if (typeof process === 'undefined') {
 	nodeGlobal.process = {
-		cwd: () => __dirname || '.',
+		cwd: () => workerDir || '.',
 		env: {},
 		platform: 'linux',
 		version: 'v18.0.0',
@@ -61,7 +61,7 @@ if (typeof process === 'undefined') {
 		emit: () => {}
 	}
 } else if (!process.cwd) {
-	process.cwd = () => __dirname || '.'
+	process.cwd = () => workerDir || '.'
 }
 
 nodeGlobal.babelHelpers = {
@@ -470,13 +470,13 @@ nodeGlobal.importScripts = function (...urls: string[]) {
 
 if (typeof nodeGlobal.location === 'undefined') {
 	nodeGlobal.location = {
-		href: __filename,
+		href: workerFile,
 		origin: 'file://',
 		protocol: 'file:',
 		host: '',
 		hostname: '',
 		port: '',
-		pathname: __filename,
+		pathname: workerFile,
 		search: '',
 		hash: ''
 	}
@@ -982,7 +982,7 @@ if (typedWorkerData && (typedWorkerData.loaderCode || typedWorkerData.workerModu
 }
 
 if (!wasmLoader) {
-	const resourcesPath = typedWorkerData?.resourcesPath || path.join(__dirname, 'wasm-resources')
+	const resourcesPath = typedWorkerData?.resourcesPath || path.join(workerDir, 'wasm-resources')
 	const rsrcPath = path.join(resourcesPath, 'loader.js')
 	if (fs.existsSync(rsrcPath)) {
 		try {

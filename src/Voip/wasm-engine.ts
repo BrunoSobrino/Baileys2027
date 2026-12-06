@@ -36,7 +36,7 @@ import * as vm from 'node:vm'
 import type { TransferListItem } from 'node:worker_threads'
 import { Worker } from 'node:worker_threads'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const voipDir = path.dirname(fileURLToPath(import.meta.url))
 const CALL_WASM_AB_PROPS_JSON = process.env.CALL_WASM_AB_PROPS_JSON ?? ''
 const PTHREAD_POOL_SIZE = 20
 const VOIP_READY_TIMEOUT_MS = 15_000
@@ -123,8 +123,8 @@ const normalizeVideoCaptureConfig = (data: any): VideoCaptureConfig => ({
 })
 
 const resolveWorkerScriptPath = (): string => {
-	const compiled = path.join(__dirname, 'worker-bootstrap.js')
-	return fs.existsSync(compiled) ? compiled : path.join(__dirname, 'worker-bootstrap.mts')
+	const compiled = path.join(voipDir, 'worker-bootstrap.js')
+	return fs.existsSync(compiled) ? compiled : path.join(voipDir, 'worker-bootstrap.mts')
 }
 
 /** Callbacks que el motor WASM invoca en el lado JS. */
@@ -505,7 +505,7 @@ export class WasmEngine {
 			? path.isAbsolute(config.resourcesPath)
 				? config.resourcesPath
 				: path.resolve(process.cwd(), config.resourcesPath)
-			: path.resolve(__dirname, '..')
+			: path.resolve(voipDir, '..')
 		const wasmPath = config.wasmPath
 			? path.isAbsolute(config.wasmPath)
 				? config.wasmPath
