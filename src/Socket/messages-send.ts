@@ -994,7 +994,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				}
 			}
 
-			const nativeFlowBizNode = getNativeFlowBizNode(message)
+			// Guarda anti-duplicado: si el llamador ya pasó un nodo `biz`
+			// en additionalNodes, no añadir el interno (evita el stanza
+			// con <biz> duplicado que el teléfono oculta).
+			const hasBizNode = (additionalNodes || []).some(n => n.tag === 'biz')
+			const nativeFlowBizNode = hasBizNode ? undefined : getNativeFlowBizNode(message)
 			if (nativeFlowBizNode) {
 				binaryNodeContent.push(nativeFlowBizNode)
 			}
