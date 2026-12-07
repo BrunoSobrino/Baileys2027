@@ -425,6 +425,8 @@ export type AnyRegularMessageContent = (
 	  }
 	| SharePhoneNumber
 	| RequestPhoneNumber
+	| { protocolMessage: proto.Message.IProtocolMessage }
+	| { questionMessage: proto.Message.IFutureProofMessage }
 ) &
 	ViewOnce
 

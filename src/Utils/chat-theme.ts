@@ -9,10 +9,11 @@
  * preset o hex, fondo (stock, imagen propia, video/GIF a thumb, animado) y reset.
  *
  * NOTAS DE INTEGRACIÓN (leer antes de fusionar):
- * 1. PROTO: el WAProto de Baileys2027 NO tiene `Message.ChatThemeSetting` ni
- *    `ProtocolMessage.Type.CHAT_THEME_SETTING` (valor 34 en Elaina).
- *    `prepareChatThemeMessages` lanza un error claro hasta el proto sync; el
- *    resto (presets, parseo de color, resolución de esquemas) funciona tal cual.
+ * 1. PROTO: tras el proto sync (PR #9), el WAProto de Baileys2027 SÍ tiene
+ *    `Message.ChatThemeSetting` y `ProtocolMessage.Type.CHAT_THEME_SETTING`
+ *    (valor 34). `prepareChatThemeMessages` ya no lanza el error de proto
+ *    ausente; el resto (presets, parseo de color, resolución de esquemas)
+ *    funciona tal cual.
  * 2. HKDF: `encryptedStream` en Baileys2027 no acepta el 4º parámetro
  *    `hkdfInfo` de Elaina; la info sale de `MEDIA_HKDF_KEY_MAPPING`. Hay que
  *    añadir `'chat-wallpaper': 'Chat Wallpaper'` a ese mapa en
@@ -34,7 +35,7 @@ import type { MediaType } from '../Defaults/index.js'
 import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
 import { encryptedStream, getStream, toBuffer } from './messages-media.js'
 
-/** Valor de `ProtocolMessage.Type.CHAT_THEME_SETTING` en el proto de Elaina (ausente en Baileys2027). */
+/** Valor de `ProtocolMessage.Type.CHAT_THEME_SETTING` en el proto (34, presente en Baileys2027 tras el proto sync). */
 export const CHAT_THEME_SETTING_TYPE = 34 as proto.Message.ProtocolMessage.Type
 
 const requireChatThemeSetting = () => {

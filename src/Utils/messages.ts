@@ -1210,6 +1210,10 @@ export const generateWAMessageContent = async (
 				})
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'questionMessage')) {
+		m.questionMessage = message.questionMessage
+	} else if (hasNonNullishProperty(message, 'protocolMessage')) {
+		m.protocolMessage = message.protocolMessage
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
