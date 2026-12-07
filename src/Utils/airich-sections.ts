@@ -545,6 +545,16 @@ export const sendHtmlApp = async (
 		id,
 		bypassDownload = false,
 		guard = 'warn',
+		// CANDIDATO — hipótesis, ver REPORTE.md §html/htmlart: Elaina enviaba
+		// la tarjeta HTML como reenvío de Meta AI (forwarded + botJid +
+		// forwardWrapper); el PR #5 cambió los defaults a "como el propio
+		// bot" y el cliente Android puede ocultar el richResponseMessage de
+		// un remitente desconocido (gate
+		// ai_rich_response_unknown_sender_verification_masking_enabled).
+		// Se puede desactivar por llamada pasando forwarded: false, etc.
+		forwarded = true,
+		botJid = AIRich.DEFAULT_BOT_JID,
+		forwardWrapper = true,
 		...options
 	}: any = {}
 ): Promise<any> => {
@@ -597,7 +607,7 @@ export const sendHtmlApp = async (
 		id ? { id } : {}
 	)
 
-	return rich.send(jid, { bypassDownload, ...options })
+	return rich.send(jid, { bypassDownload, forwarded, botJid, forwardWrapper, ...options })
 }
 
 export const HTML_MIME_TYPE = 'text/html'
@@ -729,7 +739,19 @@ export const sendHtmlArtifact = async (
 	sock: SocketClient,
 	jid: string,
 	html: string,
-	{ fileName = 'app.html', title, label, id, bypassDownload = false, ...options }: any = {}
+	{
+		fileName = 'app.html',
+		title,
+		label,
+		id,
+		bypassDownload = false,
+		// CANDIDATO — igual que en sendHtmlApp (ver arriba y REPORTE.md):
+		// restaurar el envío como reenvío de Meta AI, como hacía Elaina.
+		forwarded = true,
+		botJid = AIRich.DEFAULT_BOT_JID,
+		forwardWrapper = true,
+		...options
+	}: any = {}
 ): Promise<any> => {
 	if (!jid) {
 		throw new TypeError('sendHtmlArtifact requires a target jid')
@@ -745,7 +767,7 @@ export const sendHtmlArtifact = async (
 	rich.setBotMetadata({ unifiedResponseMutation: { mediaDetailsMetadataList: [artifact.mediaDetails] } })
 	rich._addContent(artifact.section, label ? { messageType: 2, messageText: String(label) } : undefined, {})
 
-	const message = await rich.send(jid, { bypassDownload, ...options })
+	const message = await rich.send(jid, { bypassDownload, forwarded, botJid, forwardWrapper, ...options })
 	return { message, mediaId: artifact.mediaId }
 }
 
