@@ -1,4 +1,4 @@
-import { proto } from '../../WAProto/index.js'
+import { proto } from '../../../WAProto/index.js'
 import type { SignalCreds, SocketConfig } from '../../Types'
 import { isAndroidBrowser } from '../../Utils/android-browser'
 import { Browsers } from '../../Utils/browser-utils'
