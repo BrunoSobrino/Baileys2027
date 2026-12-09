@@ -38,6 +38,7 @@ import {
 	getCompanionPlatformId,
 	getErrorCodeFromStreamError,
 	getNextPreKeysNode,
+	isAndroidBrowser,
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
@@ -98,7 +99,7 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	}
 
-	if (browser[1].toLocaleLowerCase().includes('android')) {
+	if (isAndroidBrowser(browser)) {
 		logger.warn(
 			'⚠️ Using the Android browser is experimental and may lead to unexpected behavior. Use at your own risk.'
 		)
