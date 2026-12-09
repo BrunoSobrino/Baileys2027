@@ -6,6 +6,9 @@ import { generateLoginNode, generateRegistrationNode } from '../../Utils/validat
 
 const version: [number, number, number] = [2, 3000, 0]
 
+const androidFirst: SocketConfig['browser'] = ['Android', 'Chrome', '14.0.0']
+const androidSecond: SocketConfig['browser'] = ['13', 'Android', '']
+
 const registrationKeys: SignalCreds = {
 	registrationId: 1,
 	signedPreKey: {
@@ -39,8 +42,8 @@ const registrationPayload = (browser: SocketConfig['browser']) => {
 
 describe('isAndroidBrowser', () => {
 	it('detects Android on either tuple position', () => {
-		expect(isAndroidBrowser(['Android', 'Chrome', '14.0.0'])).toBe(true)
-		expect(isAndroidBrowser(['13', 'Android', ''])).toBe(true)
+		expect(isAndroidBrowser(androidFirst)).toBe(true)
+		expect(isAndroidBrowser(androidSecond)).toBe(true)
 		expect(isAndroidBrowser(Browsers.android('Chrome'))).toBe(true)
 	})
 
@@ -66,10 +69,7 @@ describe('Android login/registration payload', () => {
 	})
 
 	it('an explicit Android tuple is detected on either position', () => {
-		for (const browser of [
-			['Android', 'Chrome', '14.0.0'],
-			['13', 'Android', '']
-		] as SocketConfig['browser'][]) {
+		for (const browser of [androidFirst, androidSecond]) {
 			const payload = loginPayload(browser)
 			expect(payload.userAgent!.platform).toBe(proto.ClientPayload.UserAgent.Platform.ANDROID)
 			expect(payload.webInfo).toBeFalsy()
