@@ -7,7 +7,5 @@ import type { WABrowserDescription } from '../Types'
  * (Ported from elaina-baileys 70b8eae8.)
  */
 export const isAndroidBrowser = (browser: WABrowserDescription): boolean => {
-	return [browser[0], browser[1]].some(
-		value => typeof value === 'string' && value.toLowerCase().includes('android')
-	)
+	return [browser[0], browser[1]].some(value => typeof value === 'string' && value.toLowerCase().includes('android'))
 }
