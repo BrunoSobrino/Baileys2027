@@ -39,6 +39,7 @@ import {
 	extractAddressingContext,
 	extractE2ESessionFromRetryReceipt,
 	getCallStatusFromNode,
+	getDecryptionJid,
 	getHistoryMsg,
 	getNextPreKeys,
 	getStatusFromReceiptType,
@@ -47,6 +48,7 @@ import {
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
+	RetryReason,
 	SERVER_ERROR_CODES,
 	toNumber,
 	unixTimestampSeconds,
@@ -106,6 +108,12 @@ const ENFORCEMENT_TYPE_VALUES = new Set<string>(Object.values(ReachoutTimelockEn
 function isValidEnforcementType(value: string | undefined): value is ReachoutTimelockEnforcementType {
 	return typeof value === 'string' && ENFORCEMENT_TYPE_VALUES.has(value)
 }
+
+// libsignal reports a failed decryption as a plain error message on the
+// CIPHERTEXT stub (e.g. "Bad MAC"). Map the messages that mean the session
+// is out of sync to the matching RetryReason, so the retry manager can force
+// an immediate session recreation instead of throttling it to 1/hour.
+const DECRYPT_ERROR_TO_RETRY_REASON: Record<string, RetryReason> = { 'Bad MAC': RetryReason.SignalErrorBadMac }
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
@@ -571,8 +579,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	const sendRetryRequest = async (node: BinaryNode, forceIncludeKeys = false) => {
-		const { fullMessage } = decodeMessageNode(node, authState.creds.me!.id, authState.creds.me!.lid || '')
+	const sendRetryRequest = async (node: BinaryNode, forceIncludeKeys = false, decryptError?: string) => {
+		const { fullMessage, author } = decodeMessageNode(node, authState.creds.me!.id, authState.creds.me!.lid || '')
 		const { key: msgKey } = fullMessage
 		const msgId = msgKey.id!
 
@@ -616,17 +624,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1) {
 			try {
-				// Check if we have a session with this JID
-				const sessionId = signalRepository.jidToSignalProtocolAddress(fromJid)
-				const hasSession = await signalRepository.validateSession(fromJid)
-				const result = messageRetryManager.shouldRecreateSession(fromJid, hasSession.exists)
+				// Resolve the address the message was actually decrypted with: the
+				// stanza's `from` may be the phone number while the session lives
+				// under the sender's LID, so deleting by `from` can remove a
+				// record that does not exist and leave the stale LID session behind.
+				const decryptionJid = await getDecryptionJid(author, signalRepository)
+				const hasSession = await signalRepository.validateSession(decryptionJid)
+				// The decrypt failure reason rides on the CIPHERTEXT stub
+				// ("Bad MAC"). A MAC error means the session is definitely out
+				// of sync, so the manager recreates it immediately instead of
+				// throttling to 1/hour.
+				const errorCode =
+					messageRetryManager.parseRetryErrorCode(decryptError) ?? DECRYPT_ERROR_TO_RETRY_REASON[decryptError ?? '']
+				const result = messageRetryManager.shouldRecreateSession(decryptionJid, hasSession.exists, errorCode)
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
 
 				if (shouldRecreateSession) {
-					logger.debug({ fromJid, retryCount, reason: recreateReason }, 'recreating session for retry')
-					// Delete existing session to force recreation
-					await authState.keys.set({ session: { [sessionId]: null } })
+					const macError = messageRetryManager.isMacError(errorCode)
+					logger.debug(
+						{ fromJid, decryptionJid, retryCount, reason: recreateReason, macError },
+						'recreating session for retry'
+					)
+					// Delete by decryption address so the stale session actually goes away
+					await signalRepository.deleteSession([decryptionJid])
 					forceIncludeKeys = true
 				}
 			} catch (error) {
@@ -1422,14 +1443,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
 			try {
-				const hasSession = await signalRepository.validateSession(participant)
-				const result = messageRetryManager.shouldRecreateSession(participant, hasSession.exists)
+				// The peer reports why it could not decrypt our message in the
+				// retry node's `error` attribute (a RetryReason code, e.g. 7 for
+				// Bad MAC). A MAC error means the session is definitely out of
+				// sync, so the manager recreates it immediately instead of
+				// throttling to 1/hour. Resolve the decryption address first:
+				// the participant may be the phone number while the session
+				// lives under the sender's LID.
+				const decryptionJid = await getDecryptionJid(participant, signalRepository)
+				const hasSession = await signalRepository.validateSession(decryptionJid)
+				const errorCode = messageRetryManager.parseRetryErrorCode(retryNode.attrs.error)
+				const result = messageRetryManager.shouldRecreateSession(decryptionJid, hasSession.exists, errorCode)
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
 
 				if (shouldRecreateSession) {
-					logger.debug({ participant, retryCount, reason: recreateReason }, 'recreating session for outgoing retry')
-					await authState.keys.set({ session: { [sessionId]: null } })
+					const macError = messageRetryManager.isMacError(errorCode)
+					logger.debug(
+						{ participant, decryptionJid, retryCount, reason: recreateReason, macError },
+						'recreating session for outgoing retry'
+					)
+					// Delete by decryption address so the stale session actually goes away
+					await signalRepository.deleteSession([decryptionJid])
 				}
 			} catch (error) {
 				logger.warn({ error, participant }, 'failed to check session recreation for outgoing retry')
@@ -1730,7 +1765,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								}
 
 								const encNode = getBinaryNodeChild(node, 'enc')
-								await sendRetryRequest(node, !encNode)
+								await sendRetryRequest(node, !encNode, msg.messageStubParameters?.[0])
 								if (retryRequestDelayMs) {
 									await delay(retryRequestDelayMs)
 								}
