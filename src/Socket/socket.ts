@@ -769,67 +769,94 @@ export const makeSocket = (config: SocketConfig) => {
 			throw new Error('Custom pairing code must be exactly 8 chars')
 		}
 
-		authState.creds.pairingCode = pairingCode
-
-		authState.creds.me = {
+		// The pairing code only lives on the socket that sent `companion_hello`:
+		// if the socket is replaced mid-pairing (the server holds the request
+		// for up to 3 min), the replacement socket must re-register the SAME
+		// code the phone is showing, or the phone never finds the companion.
+		// Keep the previous temp credentials so a rejected `companion_hello`
+		// can be rolled back: the next connection re-registers instead of
+		// trying to log in with credentials that were never registered.
+		const previous = {
+			me: authState.creds.me,
+			pairingCode: authState.creds.pairingCode
+		}
+		const me = {
 			id: jidEncode(phoneNumber, 's.whatsapp.net'),
 			name: '~'
 		}
-		ev.emit('creds.update', authState.creds)
-		await sendNode({
-			tag: 'iq',
-			attrs: {
-				to: S_WHATSAPP_NET,
-				type: 'set',
-				id: generateMessageTag(),
-				xmlns: 'md'
-			},
-			content: [
-				{
-					tag: 'link_code_companion_reg',
-					attrs: {
-						jid: authState.creds.me.id,
-						stage: 'companion_hello',
 
-						should_show_push_notification: 'true'
-					},
-					content: [
-						{
-							tag: 'link_code_pairing_wrapped_companion_ephemeral_pub',
-							attrs: {},
-							content: await generatePairingKey()
+		authState.creds.pairingCode = pairingCode
+		authState.creds.me = me
+		ev.emit('creds.update', authState.creds)
+
+		try {
+			await sendNode({
+				tag: 'iq',
+				attrs: {
+					to: S_WHATSAPP_NET,
+					type: 'set',
+					id: generateMessageTag(),
+					xmlns: 'md'
+				},
+				content: [
+					{
+						tag: 'link_code_companion_reg',
+						attrs: {
+							jid: me.id,
+							stage: 'companion_hello',
+
+							should_show_push_notification: 'true'
 						},
-						{
-							tag: 'companion_server_auth_key_pub',
-							attrs: {},
-							content: authState.creds.noiseKey.public
-						},
-						{
-							tag: 'companion_platform_id',
-							attrs: {},
-							content: getCompanionPlatformId(browser)
-						},
-						{
-							tag: 'companion_platform_display',
-							attrs: {},
-							content: `${browser[1]} (${browser[0]})`
-						},
-						{
-							tag: 'link_code_pairing_nonce',
-							attrs: {},
-							content: '0'
-						}
-					]
-				}
-			]
-		})
-		return authState.creds.pairingCode
+						content: [
+							{
+								tag: 'link_code_pairing_wrapped_companion_ephemeral_pub',
+								attrs: {},
+								content: await generatePairingKey(pairingCode)
+							},
+							{
+								tag: 'companion_server_auth_key_pub',
+								attrs: {},
+								content: authState.creds.noiseKey.public
+							},
+							{
+								tag: 'companion_platform_id',
+								attrs: {},
+								content: getCompanionPlatformId(browser)
+							},
+							{
+								tag: 'companion_platform_display',
+								attrs: {},
+								content: `${browser[1]} (${browser[0]})`
+							},
+							{
+								tag: 'link_code_pairing_nonce',
+								attrs: {},
+								content: '0'
+							}
+						]
+					}
+				]
+			})
+		} catch (error) {
+			// `companion_hello` rejected: roll the temp credentials back so
+			// the next connection attempts registration again instead of
+			// logging in with an identity the server never registered.
+			if (authState.creds.pairingCode === pairingCode && authState.creds.me === me) {
+				authState.creds.pairingCode = previous.pairingCode
+				authState.creds.me = previous.me
+				ev.emit('creds.update', authState.creds)
+			}
+
+			throw error
+		}
+
+		return pairingCode
 	}
 
-	async function generatePairingKey() {
+	async function generatePairingKey(pairingCode: string) {
 		const salt = randomBytes(32)
 		const randomIv = randomBytes(16)
-		const key = await derivePairingCodeKey(authState.creds.pairingCode!, salt)
+		const key = await derivePairingCodeKey(pairingCode, salt)
 		const ciphered = aesEncryptCTR(authState.creds.pairingEphemeralKeyPair.public, key, randomIv)
 		return Buffer.concat([salt, randomIv, ciphered])
 	}
