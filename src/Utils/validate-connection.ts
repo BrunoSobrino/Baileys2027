@@ -14,20 +14,39 @@ import { Curve, hmacSign } from './crypto'
 import { encodeBigEndian } from './generics'
 import { createSignalIdentity } from './signal'
 
+// A real WhatsApp Web client running in Chrome on an Android phone reports
+// the phone itself: platform ANDROID with the phone model as `device`, the
+// Android version as `osVersion` and the Android build as `osBuildNumber`
+// (all three are parsed from the browser user agent). The old values
+// (ANDROID + `device: 'Desktop'` + `osVersion: '0.1'`) described no real
+// client: no Android phone is a Desktop and no OS version is 0.1, so the
+// triple is an impossible fingerprint a detector can score as anomalous.
+// The values below are the reference Android device — Pixel 9 on Android 16
+// (the most common Android version in late 2026, ~25% of active devices,
+// Google Play data via Android Studio) with its June 2025 stable build
+// (Google Pixel Update, June 2025) — because the library cannot know the
+// real phone. The WEB branch is left exactly as it is: linking (WhatsApp
+// Business included) happens as WEB and works today, and a desktop browser
+// genuinely reports `device: 'Desktop'`.
+const ANDROID_USER_AGENT = {
+	device: 'Pixel 9',
+	osVersion: '16',
+	osBuildNumber: 'BP2A.250605.031.A2'
+} as const
+
 const getUserAgent = (config: SocketConfig): proto.ClientPayload.IUserAgent => {
+	const isAndroid = isAndroidBrowser(config.browser)
 	return {
 		appVersion: {
 			primary: config.version[0],
 			secondary: config.version[1],
 			tertiary: config.version[2]
 		},
-		platform: isAndroidBrowser(config.browser)
-			? proto.ClientPayload.UserAgent.Platform.ANDROID
-			: proto.ClientPayload.UserAgent.Platform.WEB,
+		platform: isAndroid ? proto.ClientPayload.UserAgent.Platform.ANDROID : proto.ClientPayload.UserAgent.Platform.WEB,
 		releaseChannel: proto.ClientPayload.UserAgent.ReleaseChannel.RELEASE,
-		osVersion: '0.1',
-		device: 'Desktop',
-		osBuildNumber: '0.1',
+		osVersion: isAndroid ? ANDROID_USER_AGENT.osVersion : '0.1',
+		device: isAndroid ? ANDROID_USER_AGENT.device : 'Desktop',
+		osBuildNumber: isAndroid ? ANDROID_USER_AGENT.osBuildNumber : '0.1',
 		localeLanguageIso6391: 'en',
 
 		mnc: '000',
