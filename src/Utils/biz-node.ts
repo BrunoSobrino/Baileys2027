@@ -17,8 +17,19 @@ const FLOWS_MAP: Record<string, boolean> = {
  * WhatsApp solo muestra un mensaje interactivo native-flow cuando el stanza
  * lleva este nodo junto al payload cifrado; sin él, el servidor acepta el
  * mensaje pero Web muestra "cannot be loaded" y el teléfono lo oculta.
- * Además, es lo que dispara la nota "Actualmente, esta empresa está usando
- * un servicio seguro de Meta para administrar este chat".
+ *
+ * La forma genérica es mínima (`attrs: {}` y solo el hijo `interactive` o
+ * `list`): la forma completa, con los atributos de empresa administrada por
+ * Meta (`actual_actors`/`host_storage`/`privacy_mode_ts`) y el hijo
+ * `quality_control`, es lo que dispara la nota "Actualmente, esta empresa
+ * está usando un servicio seguro de Meta para administrar este chat" (y el
+ * aviso de cifrado) en el cliente. La forma mínima se verificó en vivo el
+ * 2026-12-11: los botones se muestran y la nota no sale.
+ *
+ * Los flujos de comercio/pago (FLOWS_MAP y review_and_pay/payment_info)
+ * conservan la forma completa: ahí la nota de empresa es esperada y los
+ * atributos pueden ser necesarios para que el flujo funcione.
+ *
  * Devuelve `undefined` si el mensaje no es interactivo.
  */
 export const getBizBinaryNode = (message: proto.IMessage): BinaryNode | undefined => {
@@ -67,14 +78,13 @@ export const getBizBinaryNode = (message: proto.IMessage): BinaryNode | undefine
 	) {
 		return {
 			tag: 'biz',
-			attrs: bizAttributes,
+			attrs: {},
 			content: [
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
 					content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
-				},
-				qualityContent
+				}
 			]
 		}
 	}
@@ -82,8 +92,8 @@ export const getBizBinaryNode = (message: proto.IMessage): BinaryNode | undefine
 	if (normalized?.listMessage) {
 		return {
 			tag: 'biz',
-			attrs: bizAttributes,
-			content: [{ tag: 'list', attrs: { v: '2', type: 'product_list' } }, qualityContent]
+			attrs: {},
+			content: [{ tag: 'list', attrs: { v: '2', type: 'product_list' } }]
 		}
 	}
 
