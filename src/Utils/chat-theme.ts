@@ -31,7 +31,6 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { PassThrough } from 'stream'
 import { proto } from '../../WAProto/index.js'
-import type { MediaType } from '../Defaults/index.js'
 import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
 import { encryptedStream, getStream, toBuffer } from './messages-media.js'
 
@@ -40,8 +39,7 @@ export const CHAT_THEME_SETTING_TYPE = 34 as proto.Message.ProtocolMessage.Type
 
 const requireChatThemeSetting = () => {
 	const type = (proto.Message as unknown as Record<string, unknown>).ChatThemeSetting as
-		| { fromObject: (obj: Record<string, unknown>) => proto.Message }
-		| undefined
+		{ fromObject: (obj: Record<string, unknown>) => proto.Message } | undefined
 	if (!type?.fromObject) {
 		throw new TypeError(
 			'chat themes need WAProto with Message.ChatThemeSetting (sync the proto from a newer WhatsApp Web snapshot first)'
@@ -438,7 +436,7 @@ export const normalizeChatThemeWallpaper = (wallpaper: ChatThemeWallpaper): WAMe
 		return Buffer.from(wallpaper)
 	}
 
-	return wallpaper as WAMediaUpload
+	return wallpaper
 }
 
 const isGif = (buffer: Buffer): boolean =>
@@ -493,7 +491,7 @@ const uploadWallpaper = async (wallpaper: ChatThemeWallpaper, options: ChatTheme
 	// `encryptedStream` en Baileys2027 no acepta el 4º parámetro `hkdfInfo` de
 	// Elaina ('Chat Wallpaper'): la info sale de MEDIA_HKDF_KEY_MAPPING, que
 	// debe ganar la entrada 'chat-wallpaper' (ver cabecera).
-	const encrypted = await encryptedStream(media, 'chat-wallpaper' as MediaType, {
+	const encrypted = await encryptedStream(media, 'chat-wallpaper', {
 		logger: options.logger,
 		opts: options.options
 	})

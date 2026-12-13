@@ -123,7 +123,7 @@ export const makeInMemoryStore = (config: BaileysInMemoryStoreConfig = {}) => {
 			messages[jid] = makeMessagesDictionary()
 		}
 
-		return messages[jid]!
+		return messages[jid]
 	}
 
 	// Placeholder-resend (PDO) responses arrive under a new message id

@@ -562,7 +562,7 @@ export class Toolkit {
 		return extractIE(text, { extract, hyperlink, citation, latex, deeplink })
 	}
 
-	static async resize(buffer: Buffer, x: number, y: number, fit: string = 'cover'): Promise<Buffer> {
+	static async resize(buffer: Buffer, x: number, y: number, fit = 'cover'): Promise<Buffer> {
 		if (!Buffer.isBuffer(buffer) || !buffer.length) {
 			throw new Error(
 				'resize needs image bytes, got ' +
@@ -617,7 +617,7 @@ export class Toolkit {
 		}
 	}
 
-	static async toUrl(_client: SocketClient, path: any, mediaType: string = 'document'): Promise<any> {
+	static async toUrl(_client: SocketClient, path: any, mediaType = 'document'): Promise<any> {
 		if (!path) {
 			throw new Error('Url or buffer needed')
 		}
@@ -629,7 +629,7 @@ export class Toolkit {
 			{
 				upload: _client.waUploadToServer,
 				jid: '@newsletter'
-			} as any
+			}
 		)
 
 		return (Object.values(media)[0] as { url?: string })?.url
@@ -638,7 +638,7 @@ export class Toolkit {
 	static async resolveMedia(
 		_client: SocketClient,
 		media: any,
-		mediaType: string = 'image',
+		mediaType = 'image',
 		{ resolveUrl = false, resolveWAUrl = false, result = 'url', resize = false, width = 300, height = 300 }: any = {}
 	): Promise<any> {
 		const isUrl = (str: any): boolean => /^https?:\/\/.+/i.test(str)
@@ -906,10 +906,10 @@ export class Toolkit {
 }
 
 export class AIRichBaseBuilder {
-	protected _title: string = ''
-	protected _subtitle: string = ''
-	protected _body: string = ''
-	protected _footer: string = ''
+	protected _title = ''
+	protected _subtitle = ''
+	protected _body = ''
+	protected _footer = ''
 	protected _contextInfo: Record<string, any> = {}
 	protected _extraPayload: Record<string, any> = {}
 
@@ -1482,13 +1482,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addReels(reelsItems: any = [], { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (
-			!(
-				(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
-				(Array.isArray(reelsItems) &&
-					reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
+			(Array.isArray(reelsItems) && reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Reels items must be an object or an array of objects')
 		}
 
@@ -1549,13 +1546,11 @@ export class AIRich extends AIRichBaseBuilder {
 		imageUrl: any,
 		{ width, height, status = 'READY', update_text, resolveUrl = false, id, replace, insertAt }: any = {}
 	): this {
-		if (
-			!(
-				typeof imageUrl === 'string' ||
-				Buffer.isBuffer(imageUrl) ||
-				(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
-			)
-		) {
+		if (!(
+			typeof imageUrl === 'string' ||
+			Buffer.isBuffer(imageUrl) ||
+			(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
+		)) {
 			throw new TypeError('imageUrl must be string | buffer | array of string/buffer')
 		}
 
@@ -1719,12 +1714,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addProduct(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Product items must be an object or an array of objects')
 		}
 
@@ -1762,12 +1755,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addPost(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Post items must be an object or an array of objects')
 		}
 
@@ -1855,12 +1846,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addWidget(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Widget must be an object or an array of objects')
 		}
 
@@ -1916,12 +1905,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addFooterAction(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (
-			!(
-				(data && typeof data === 'object' && !Array.isArray(data)) ||
-				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-			)
-		) {
+		if (!(
+			(data && typeof data === 'object' && !Array.isArray(data)) ||
+			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+		)) {
 			throw new TypeError('Footer action must be an object or an array of objects')
 		}
 
@@ -1955,9 +1942,10 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addSuggest(suggestion: string | string[], { scroll = true, layout, id, replace, insertAt }: any = {}): this {
-		if (
-			!(typeof suggestion === 'string' || (Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string')))
-		) {
+		if (!(
+			typeof suggestion === 'string' ||
+			(Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string'))
+		)) {
 			throw new TypeError('Suggestion must be a string or array of strings')
 		}
 
@@ -2262,7 +2250,7 @@ export class AIRich extends AIRichBaseBuilder {
 
 	static VERSION = VERSION
 
-	static tokenizer(code: string, lang: string = 'javascript'): any {
+	static tokenizer(code: string, lang = 'javascript'): any {
 		const keywordsMap: Record<string, Set<string>> = {
 			javascript: new Set([
 				'break',
@@ -2785,7 +2773,9 @@ export class AIRich extends AIRichBaseBuilder {
 
 			const last = tokens[tokens.length - 1]
 
-			if (last && last.highlightType === type) {
+			const sameType = last?.highlightType === type
+
+			if (last && sameType) {
 				last.codeContent += content
 			} else {
 				tokens.push({
@@ -3057,7 +3047,7 @@ export class AIRich extends AIRichBaseBuilder {
 
 	static BOT_ENTRY_POINT_META_AI_FORWARD = 31
 
-	static wrapRichResponse(richResponseMessage: any, forwardWrapper: boolean = false): any {
+	static wrapRichResponse(richResponseMessage: any, forwardWrapper = false): any {
 		return forwardWrapper ? { botForwardedMessage: { message: { richResponseMessage } } } : { richResponseMessage }
 	}
 
@@ -3333,7 +3323,7 @@ export class AIRich extends AIRichBaseBuilder {
 			return submessages.length === 1 ? (submessages[0] ?? null) : (submessages[index] ?? null)
 		})
 
-		if (id && this._idIndex.has(id) && !(hasReplace && this._resolveTarget(replace as any)?.id === id)) {
+		if (id && this._idIndex.has(id) && !(hasReplace && this._resolveTarget(replace)?.id === id)) {
 			throw new DuplicateIdError(id)
 		}
 
@@ -3346,7 +3336,7 @@ export class AIRich extends AIRichBaseBuilder {
 				throw new ContentValidationError('replace only supports adding exactly one node')
 			}
 
-			const target = this._resolveNodeIndex(replace as any)
+			const target = this._resolveNodeIndex(replace)
 
 			if (!target) {
 				throw new ContentValidationError('Target node could not be resolved')
@@ -3372,7 +3362,7 @@ export class AIRich extends AIRichBaseBuilder {
 		}
 
 		if (hasInsertAt) {
-			const target = this._resolveNodeIndex(insertAt as any)
+			const target = this._resolveNodeIndex(insertAt)
 
 			if (!target) {
 				throw new ContentValidationError('Target node could not be resolved')
@@ -3442,7 +3432,7 @@ export class AIRich extends AIRichBaseBuilder {
 				throw new ContentValidationError('replace only supports adding exactly one submessage')
 			}
 
-			const target = this._resolveNodeIndex(replace as any)
+			const target = this._resolveNodeIndex(replace)
 			const oldNode = this._nodes[target.index]
 			// newNodes.length === 1 was checked above, so the node exists
 			const newNode = newNodes[0]!
@@ -3462,7 +3452,7 @@ export class AIRich extends AIRichBaseBuilder {
 		}
 
 		if (hasInsertAt) {
-			const target = this._resolveNodeIndex(insertAt as any)
+			const target = this._resolveNodeIndex(insertAt)
 			const insertIndex = target.offset < 0 ? target.index : target.index + 1
 
 			this._nodes.splice(insertIndex, 0, ...newNodes)

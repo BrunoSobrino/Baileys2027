@@ -33,6 +33,7 @@ import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } 
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { getVideoMetadata, isAnimatedWebp } from './media-metadata'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -46,7 +47,6 @@ import {
 	type MediaDownloadOptions,
 	toBuffer
 } from './messages-media'
-import { getVideoMetadata, isAnimatedWebp } from './media-metadata'
 import { shouldIncludeReportingToken } from './reporting-utils'
 import { zip } from './zip'
 
@@ -513,7 +513,7 @@ export const prepareWAMessageMedia = async (
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
 			media: undefined
-		} as any)
+		})
 	})
 
 	if (uploadData.ptv) {
@@ -743,7 +743,7 @@ export const prepareStickerPackMessage = async (
 	const stickerPackUpload = await encryptedStream(zipBuffer, 'sticker-pack', { logger, opts: options.options })
 	let stickerPackUploadResult: any
 	try {
-		stickerPackUploadResult = await options.upload!(stickerPackUpload.encFilePath, {
+		stickerPackUploadResult = await options.upload(stickerPackUpload.encFilePath, {
 			fileEncSha256B64: stickerPackUpload.fileEncSha256.toString('base64'),
 			mediaType: 'sticker-pack',
 			timeoutMs: options.mediaUploadTimeoutMs
@@ -791,7 +791,7 @@ export const prepareStickerPackMessage = async (
 		})
 		let thumbUploadResult: any
 		try {
-			thumbUploadResult = await options.upload!(thumbUpload.encFilePath, {
+			thumbUploadResult = await options.upload(thumbUpload.encFilePath, {
 				fileEncSha256B64: thumbUpload.fileEncSha256.toString('base64'),
 				mediaType: 'thumbnail-sticker-pack',
 				timeoutMs: options.mediaUploadTimeoutMs
@@ -1187,7 +1187,7 @@ export const generateWAMessageContent = async (
 			)
 		}
 
-		m = await prepareWAMessageMedia({ audio, ...rest, mimetype } as AnyMediaMessageContent, options)
+		m = await prepareWAMessageMedia({ audio, ...rest, mimetype }, options)
 		const thumbnail = artwork ? await songThumbnail(artwork, thumbnailWidth, options.logger) : undefined
 		if (m.audioMessage) {
 			m.audioMessage.contextInfo = {
@@ -1196,7 +1196,7 @@ export const generateWAMessageContent = async (
 					title: title || DEFAULT_MESSAGE_TITLE,
 					body: author,
 					thumbnail,
-					mediaType: mediaType as proto.ContextInfo.ExternalAdReplyInfo.MediaType,
+					mediaType: mediaType,
 					renderLargerThumbnail: !!largeThumbnail,
 					showAdAttribution: false,
 					sourceUrl: url,

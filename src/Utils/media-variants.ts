@@ -108,11 +108,7 @@ const qualityOf = (
 }
 
 export type MediaVariantInput =
-	| Iterable<WAMessage>
-	| Map<unknown, WAMessage>
-	| Record<string, WAMessage>
-	| null
-	| undefined
+	Iterable<WAMessage> | Map<unknown, WAMessage> | Record<string, WAMessage> | null | undefined
 
 const asList = (messages: MediaVariantInput): WAMessage[] => {
 	if (!messages) {
@@ -156,10 +152,12 @@ export const getMediaVariants = (messages: MediaVariantInput): MediaVariantGroup
 		}
 
 		const association = associationOf(message)
+		const associationType = association?.associationType
 		const child = !!(
 			association?.parentMessageKey &&
-			association.associationType != null &&
-			VARIANT_ASSOCIATIONS.has(association.associationType)
+			associationType !== undefined &&
+			associationType !== null &&
+			VARIANT_ASSOCIATIONS.has(associationType)
 		)
 		const id = child ? groupIdOf(association?.parentMessageKey) : groupIdOf(message.key)
 		if (!id) {

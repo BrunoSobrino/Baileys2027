@@ -32,9 +32,9 @@ import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { PassThrough } from 'stream'
 import { proto } from '../../WAProto/index.js'
-import type { AnyMediaMessageContent, MessageContentGenerationOptions, WAMediaUpload } from '../Types'
-import { normalizeMessageContent, prepareWAMessageMedia } from './messages.js'
+import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
 import { isAnimatedWebp } from './media-metadata.js'
+import { normalizeMessageContent, prepareWAMessageMedia } from './messages.js'
 import { downloadContentFromMessage, getImageProcessingLibrary, getStream, toBuffer } from './messages-media.js'
 
 /** Carga perezosa de `fluent-ffmpeg` (peer opcional): solo se importa si se usa. */
@@ -54,7 +54,7 @@ const AUDIO_MIMETYPES = new Set(['audio/ogg; codecs=opus', 'audio/mp4', 'audio/m
 const STICKER_MIMETYPES = new Set(['image/webp', 'application/was'])
 
 const mediaInput = (value: WAMediaUpload | string | URL): WAMediaUpload =>
-	typeof value === 'string' || value instanceof URL ? { url: value } : (value as WAMediaUpload)
+	typeof value === 'string' || value instanceof URL ? { url: value } : value
 
 const isWebp = (buffer: Buffer): boolean =>
 	buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'
@@ -66,7 +66,7 @@ const runFfmpeg = async (
 	errorMessage: string
 ): Promise<Buffer> => {
 	const ffmpeg = await loadFfmpeg()
-	const { stream } = await getStream(mediaInput(media as WAMediaUpload), options.options)
+	const { stream } = await getStream(mediaInput(media), options.options)
 	const output = new PassThrough()
 	const chunks: Buffer[] = []
 	output.on('data', chunk => chunks.push(chunk as Buffer))
@@ -244,7 +244,7 @@ const messageContent = (value: unknown): MediaMessageLike | undefined => {
 		return undefined
 	}
 
-	const normalized = normalizeMessageContent(message as proto.IMessage) as MediaMessageLike | undefined
+	const normalized = normalizeMessageContent(message) as MediaMessageLike | undefined
 	// un audio sticker citado viene envuelto: el sticker vive dentro
 	const inner = normalized?.audioStickerMessage?.message
 	return inner ? messageContent(inner) : normalized
@@ -398,7 +398,7 @@ export const prepareAudioStickerMessage = async (
 						sticker: mediaInput(source as WAMediaUpload),
 						isAnimated,
 						...stickerOptions
-					} as AnyMediaMessageContent,
+					},
 					options
 				)
 			).stickerMessage!
@@ -420,7 +420,7 @@ export const prepareAudioStickerMessage = async (
 					sticker: visual,
 					isAnimated,
 					...stickerOptions
-				} as AnyMediaMessageContent,
+				},
 				options
 			)
 		).stickerMessage!
@@ -444,7 +444,7 @@ export const prepareAudioStickerMessage = async (
 					sticker: converted.buffer,
 					isAnimated,
 					...stickerOptions
-				} as AnyMediaMessageContent,
+				},
 				options
 			)
 		).stickerMessage!
@@ -478,7 +478,7 @@ export const prepareAudioStickerMessage = async (
 						audio: preparedAudio.media,
 						...preparedAudio.audioOptions,
 						ptt: false
-					} as AnyMediaMessageContent,
+					},
 					options
 				)
 			).audioMessage!

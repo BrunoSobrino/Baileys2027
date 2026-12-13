@@ -1,11 +1,11 @@
 import {
-	QueryIds,
-	XWAPaths,
 	type GetCatalogOptions,
 	type ProductCreate,
 	type ProductUpdate,
+	QueryIds,
 	type SocketConfig,
-	type WAMediaUpload
+	type WAMediaUpload,
+	XWAPaths
 } from '../Types'
 import type { UpdateBussinesProfileProps } from '../Types/Bussines'
 import { getRawMediaUploadData } from '../Utils'

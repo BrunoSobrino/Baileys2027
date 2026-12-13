@@ -47,6 +47,7 @@ const fileSource = async (file: FileHandle): Promise<MediaSource> => {
 		}
 	}
 }
+
 class WindowedReader {
 	window: Buffer = Buffer.alloc(0)
 	windowStart = 0
@@ -56,6 +57,7 @@ class WindowedReader {
 			this.window = await this.source.read(offset, CHUNK_SIZE)
 			this.windowStart = offset
 		}
+
 		const start = offset - this.windowStart
 		return start + length <= this.window.length ? this.window.subarray(start, start + length) : undefined
 	}
@@ -78,25 +80,31 @@ const readMp4Boxes = async (
 		if (header.length < 8) {
 			break
 		}
+
 		let size = header.readUInt32BE(0)
 		let headerSize = 8
 		if (size === 1) {
 			if (header.length < 16) {
 				break
 			}
+
 			size = Number(header.readBigUInt64BE(8))
 			headerSize = 16
 		} else if (size === 0) {
 			size = end - offset
 		}
+
 		if (size < headerSize || offset + size > end) {
 			break
 		}
+
 		boxes.push({ type: header.toString('latin1', 4, 8), start: offset + headerSize, end: offset + size })
 		offset += size
 	}
+
 	return boxes
 }
+
 const readMp4BoxData = async (source: MediaSource, box: Mp4Box, length: number): Promise<Buffer> =>
 	source.read(box.start, Math.min(length, box.end - box.start))
 const readMp4Children = async (
@@ -111,42 +119,51 @@ const readMp4TimedHeader = async (
 	if (!box) {
 		return undefined
 	}
+
 	const data = await readMp4BoxData(source, box, 32)
 	const isV1 = data[0] === 1
 	if ((data[0] !== 0 && !isV1) || data.length < (isV1 ? 32 : 20)) {
 		return undefined
 	}
+
 	const timescale = data.readUInt32BE(isV1 ? 20 : 12)
 	const duration = isV1 ? data.readBigUInt64BE(24) : BigInt(data.readUInt32BE(16))
 	const unknownDuration = isV1 ? 0xffffffffffffffffn : 0xffffffffn
 	if (!timescale || !duration || duration === unknownDuration) {
 		return undefined
 	}
+
 	return { timescale, duration: Number(duration) }
 }
+
 const MAX_EDIT_LIST_ENTRIES = 64
 const readMp4EditListDuration = async (source: MediaSource, elst: Mp4Box): Promise<number | undefined> => {
 	const header = await readMp4BoxData(source, elst, 8)
 	if (header.length < 8 || (header[0] ?? 0) > 1) {
 		return undefined
 	}
+
 	const isV1 = header[0] === 1
 	const entrySize = isV1 ? 20 : 12
 	const count = header.readUInt32BE(4)
 	if (!count || count > MAX_EDIT_LIST_ENTRIES) {
 		return undefined
 	}
+
 	const data = await readMp4BoxData(source, elst, 8 + count * entrySize)
 	if (data.length < 8 + count * entrySize) {
 		return undefined
 	}
+
 	let total = 0
 	for (let i = 0; i < count; i++) {
 		const entry = 8 + i * entrySize
 		total += isV1 ? Number(data.readBigUInt64BE(entry)) : data.readUInt32BE(entry)
 	}
+
 	return total || undefined
 }
+
 const readMp4FullBox = async (
 	source: MediaSource,
 	box: Mp4Box | undefined,
@@ -155,14 +172,17 @@ const readMp4FullBox = async (
 	const data = box ? await readMp4BoxData(source, box, length) : Buffer.alloc(0)
 	return data.length >= 4 ? { version: data[0] ?? 0, flags: data.readUInt32BE(0) & 16777215, data } : undefined
 }
+
 const readMp4Field = (box: Mp4FullBox, offset: number, offsetV1: number, isWideInV1 = false): number | undefined => {
 	const at = box.version ? offsetV1 : offset
 	const isWide = box.version === 1 && isWideInV1
 	if (box.version > 1 || box.data.length < at + (isWide ? 8 : 4)) {
 		return undefined
 	}
+
 	return isWide ? Number(box.data.readBigUInt64BE(at)) : box.data.readUInt32BE(at)
 }
+
 const readMp4TrunDuration = async (
 	source: MediaSource,
 	reader: WindowedReader,
@@ -174,26 +194,32 @@ const readMp4TrunDuration = async (
 	if (!trun || trun.data.length < 8) {
 		return undefined
 	}
+
 	const count = trun.data.readUInt32BE(4)
 	if (!(trun.flags & 256)) {
 		return defaultDuration === undefined ? undefined : count * defaultDuration
 	}
+
 	const recordSize = 4 * [256, 512, 1024, 2048].filter(flag => trun.flags & flag).length
 	const first = trunBox.start + 8 + (trun.flags & 1 ? 4 : 0) + (trun.flags & 4 ? 4 : 0)
 	walked.samples += count
 	if (first + count * recordSize > trunBox.end || walked.samples > MAX_FRAMES) {
 		return undefined
 	}
+
 	let total = 0
 	for (let i = 0; i < count; i++) {
 		const record = await reader.get(first + i * recordSize, 4)
 		if (!record) {
 			return undefined
 		}
+
 		total += record.readUInt32BE(0)
 	}
+
 	return total
 }
+
 const readMp4FragmentsDuration = async (
 	source: MediaSource,
 	topLevel: Mp4Box[],
@@ -215,6 +241,7 @@ const readMp4FragmentsDuration = async (
 			if (!tfhd || tfhd.data.length < 8 || tfhd.data.readUInt32BE(4) !== trackId) {
 				continue
 			}
+
 			const durationOffset = 8 + (tfhd.flags & 1 ? 8 : 0) + (tfhd.flags & 2 ? 4 : 0)
 			const defaultDuration =
 				tfhd.flags & 8 && tfhd.data.length >= durationOffset + 4
@@ -225,12 +252,15 @@ const readMp4FragmentsDuration = async (
 				if (duration === undefined) {
 					return undefined
 				}
+
 				total += duration
 			}
 		}
 	}
+
 	return total || undefined
 }
+
 const readMp4Duration = async (source: MediaSource): Promise<number | undefined> => {
 	const budget = newMp4BoxBudget()
 	const topLevel = await readMp4Boxes(source, 0, source.size, budget)
@@ -253,6 +283,7 @@ const readMp4Duration = async (source: MediaSource): Promise<number | undefined>
 		if (!hdlr || (await readMp4BoxData(source, hdlr, 12)).toString('latin1', 8, 12) !== 'soun') {
 			continue
 		}
+
 		const elst = (
 			await readMp4Children(
 				source,
@@ -264,11 +295,13 @@ const readMp4Duration = async (source: MediaSource): Promise<number | undefined>
 		if (mvhd && edited) {
 			return edited / mvhd.timescale
 		}
+
 		const mdhdBox = mdiaChildren.find(box => box.type === 'mdhd')
 		const mdhd = await readMp4TimedHeader(source, mdhdBox)
 		if (mdhd) {
 			return mdhd.duration / mdhd.timescale
 		}
+
 		const tkhd = await readMp4FullBox(
 			source,
 			trakChildren.find(box => box.type === 'tkhd'),
@@ -280,9 +313,11 @@ const readMp4Duration = async (source: MediaSource): Promise<number | undefined>
 		soundTrack = id && timescale ? { id, timescale } : undefined
 		break
 	}
+
 	if (mvhd) {
 		return mvhd.duration / mvhd.timescale
 	}
+
 	const mvexChildren = await readMp4Children(
 		source,
 		moovChildren.find(box => box.type === 'mvex'),
@@ -299,9 +334,11 @@ const readMp4Duration = async (source: MediaSource): Promise<number | undefined>
 	if (movieTimescale && fragmentDuration) {
 		return fragmentDuration / movieTimescale
 	}
+
 	if (!soundTrack) {
 		return undefined
 	}
+
 	let trexDefaultDuration: number | undefined
 	for (const trexBox of mvexChildren.filter(box => box.type === 'trex')) {
 		const trex = await readMp4BoxData(source, trexBox, 20)
@@ -309,9 +346,11 @@ const readMp4Duration = async (source: MediaSource): Promise<number | undefined>
 			trexDefaultDuration = trex.readUInt32BE(12)
 		}
 	}
+
 	const total = await readMp4FragmentsDuration(source, topLevel, budget, soundTrack.id, trexDefaultDuration)
 	return total && total / soundTrack.timescale
 }
+
 const OGG_HEADER_SIZE = 27
 const OGG_MAX_PAGE_SIZE = OGG_HEADER_SIZE + 255 + 255 * 255
 const MAX_OGG_TAIL_CANDIDATES = 64
@@ -324,50 +363,63 @@ const oggCrc = (page: Buffer): number => {
 			for (let bit = 0; bit < 8; bit++) {
 				value = value & 2147483648 ? (value << 1) ^ 79764919 : value << 1
 			}
+
 			oggCrcTable[i] = value >>> 0
 		}
 	}
+
 	let crc = 0
 	for (let i = 0; i < page.length; i++) {
 		const byte = i >= 22 && i < 26 ? 0 : (page[i] ?? 0)
 		crc = ((crc << 8) ^ (oggCrcTable[((crc >>> 24) ^ byte) & 255] ?? 0)) >>> 0
 	}
+
 	return crc
 }
+
 const parseOggPage = (data: Buffer, offset: number, checkCrc: boolean): OggPage | undefined => {
 	if (offset + OGG_HEADER_SIZE > data.length || !startsWith(data, 'OggS', offset) || data[offset + 4] !== 0) {
 		return undefined
 	}
+
 	const segmentCount = data[offset + 26] ?? 0
 	const payloadStart = offset + OGG_HEADER_SIZE + segmentCount
 	if (payloadStart > data.length) {
 		return undefined
 	}
+
 	let end = payloadStart
 	for (let i = 0; i < segmentCount; i++) {
 		end += data[offset + OGG_HEADER_SIZE + i] ?? 0
 	}
+
 	if (end > data.length || (checkCrc && oggCrc(data.subarray(offset, end)) !== data.readUInt32LE(offset + 22))) {
 		return undefined
 	}
+
 	const low = data.readUInt32LE(offset + 6)
 	const high = data.readInt32LE(offset + 10)
 	const granule = high < 0 || high > 2097151 ? undefined : high * 4294967296 + low
 	return { serial: data.readUInt32LE(offset + 14), granule, payloadStart, end }
 }
+
 const readOggStreamInfo = (data: Buffer, page: OggPage): { sampleRate: number; preSkip: number } | undefined => {
 	const packet = data.subarray(page.payloadStart, page.end)
 	if (startsWith(packet, 'OpusHead') && packet.length >= 19) {
 		return { sampleRate: 48e3, preSkip: packet.readUInt16LE(10) }
 	}
+
 	if (startsWith(packet, 'vorbis') && packet.length >= 16) {
 		return { sampleRate: packet.readUInt32LE(12), preSkip: 0 }
 	}
+
 	if (startsWith(packet, '\x7FFLAC') && startsWith(packet, 'fLaC', 9) && packet.length >= 30) {
 		return { sampleRate: ((packet[27] ?? 0) << 12) | ((packet[28] ?? 0) << 4) | ((packet[29] ?? 0) >> 4), preSkip: 0 }
 	}
+
 	return undefined
 }
+
 const readOggDuration = async (source: MediaSource): Promise<number | undefined> => {
 	const head = await source.read(0, OGG_MAX_PAGE_SIZE)
 	const first = parseOggPage(head, 0, true)
@@ -375,6 +427,7 @@ const readOggDuration = async (source: MediaSource): Promise<number | undefined>
 	if (!first || !info?.sampleRate) {
 		return undefined
 	}
+
 	const tailStart = Math.max(0, source.size - 2 * OGG_MAX_PAGE_SIZE)
 	const tail = await source.read(tailStart, source.size - tailStart)
 	let offset = tail.lastIndexOf('OggS')
@@ -384,19 +437,24 @@ const readOggDuration = async (source: MediaSource): Promise<number | undefined>
 			const samples = page.granule - info.preSkip
 			return samples > 0 ? samples / info.sampleRate : undefined
 		}
+
 		offset = offset > 0 ? tail.lastIndexOf('OggS', offset - 1) : -1
 	}
+
 	return undefined
 }
+
 const readFlacDuration = async (source: MediaSource, start: number): Promise<number | undefined> => {
 	const data = await source.read(start, 26)
 	if (data.length < 26 || !startsWith(data, 'fLaC') || ((data[4] ?? 0) & 127) !== 0) {
 		return undefined
 	}
+
 	const sampleRate = ((data[18] ?? 0) << 12) | ((data[19] ?? 0) << 4) | ((data[20] ?? 0) >> 4)
 	const samples = ((data[21] ?? 0) & 15) * 4294967296 + data.readUInt32BE(22)
 	return sampleRate && samples ? samples / sampleRate : undefined
 }
+
 const MAX_RIFF_CHUNKS = 256
 const readWavDuration = async (source: MediaSource): Promise<number | undefined> => {
 	let byteRate: number | undefined
@@ -406,22 +464,27 @@ const readWavDuration = async (source: MediaSource): Promise<number | undefined>
 		if (header.length < 8) {
 			break
 		}
+
 		const id = header.toString('latin1', 0, 4)
 		const size = header.readUInt32LE(4)
 		if (id === 'fmt ') {
 			if (size < 16 || header.length < 20) {
 				return undefined
 			}
+
 			byteRate = header.readUInt32LE(16)
 		} else if (id === 'data') {
 			const available = source.size - offset - 8
 			const dataSize = size === 0 || size === 4294967295 || size > available ? available : size
 			return byteRate ? dataSize / byteRate : undefined
 		}
+
 		offset += 8 + size + (size % 2)
 	}
+
 	return undefined
 }
+
 const countFrames = async (
 	source: MediaSource,
 	start: number,
@@ -438,14 +501,18 @@ const countFrames = async (
 		if (!frame || offset + frame.length > source.size) {
 			break
 		}
+
 		samples += frame.samples
 		offset += frame.length
 	}
+
 	if (frames === MAX_FRAMES && offset < source.size) {
 		samples *= (source.size - start) / (offset - start)
 	}
+
 	return samples
 }
+
 const ADTS_SAMPLE_RATES = [96e3, 88200, 64e3, 48e3, 44100, 32e3, 24e3, 22050, 16e3, 12e3, 11025, 8e3, 7350]
 const isAdtsHeader = (data: Buffer, offset = 0): boolean =>
 	data.length >= offset + 7 && data[offset] === 255 && ((data[offset + 1] ?? 0) & 246) === 240
@@ -456,15 +523,18 @@ const readAdtsDuration = async (source: MediaSource, start: number): Promise<num
 	if (!isAdtsHeader(first) || !sampleRate) {
 		return undefined
 	}
+
 	const samples = await countFrames(source, start, 7, (header: Buffer) => {
 		const length = (((header[3] ?? 0) & 3) << 11) | ((header[4] ?? 0) << 3) | ((header[5] ?? 0) >> 5)
 		if (!isAdtsHeader(header) || (((header[2] ?? 0) >> 2) & 15) !== sampleRateIndex || length < 7) {
 			return undefined
 		}
+
 		return { length, samples: (((header[6] ?? 0) & 3) + 1) * 1024 }
 	})
 	return samples / sampleRate
 }
+
 const AMR_NB_FRAME_SIZES = [13, 14, 16, 18, 20, 21, 27, 32, 6, 1, 1, 1, 1, 1, 1, 1]
 const AMR_WB_FRAME_SIZES = [18, 24, 33, 37, 41, 47, 51, 59, 61, 6, 1, 1, 1, 1, 1, 1]
 const readAmrDuration = async (source: MediaSource, start: number, frameSizes: number[]): Promise<number> => {
@@ -472,10 +542,12 @@ const readAmrDuration = async (source: MediaSource, start: number, frameSizes: n
 		if ((header[0] ?? 0) & 128) {
 			return undefined
 		}
+
 		return { length: frameSizes[((header[0] ?? 0) >> 3) & 15] ?? 1, samples: 1 }
 	})
 	return samples * 0.02
 }
+
 const MP3_BITRATES: Record<string, number[]> = {
 	v1l1: [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
 	v1l2: [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
@@ -492,6 +564,7 @@ const parseMp3Header = (data: Buffer, offset: number): Mp3Header | undefined => 
 	if (offset + 4 > data.length || data[offset] !== 255 || ((data[offset + 1] ?? 0) & 224) !== 224) {
 		return undefined
 	}
+
 	const version = ((data[offset + 1] ?? 0) >> 3) & 3
 	const layer = ((data[offset + 1] ?? 0) >> 1) & 3
 	const bitrateIndex = (data[offset + 2] ?? 0) >> 4
@@ -501,6 +574,7 @@ const parseMp3Header = (data: Buffer, offset: number): Mp3Header | undefined => 
 	if (version === 1 || layer === 0 || !sampleRate) {
 		return undefined
 	}
+
 	const isV1 = version === 3
 	const table =
 		layer === 3
@@ -516,6 +590,7 @@ const parseMp3Header = (data: Buffer, offset: number): Mp3Header | undefined => 
 	if (!bitrate) {
 		return undefined
 	}
+
 	const samples = layer === 3 ? 384 : layer === 1 && !isV1 ? 576 : 1152
 	const length =
 		layer === 3
@@ -524,6 +599,7 @@ const parseMp3Header = (data: Buffer, offset: number): Mp3Header | undefined => 
 	const sideInfo = isV1 ? (mono ? 17 : 32) : mono ? 9 : 17
 	return { bitrate, sampleRate, samples, length, sideInfo }
 }
+
 const readMp3Duration = async (
 	source: MediaSource,
 	start: number,
@@ -538,11 +614,14 @@ const readMp3Duration = async (
 		if (frame && (parseMp3Header(data, next) || (next >= data.length && start + data.length >= source.size))) {
 			break
 		}
+
 		frame = undefined
 	}
+
 	if (!frame) {
 		return undefined
 	}
+
 	const xing = offset + 4 + frame.sideInfo
 	if (startsWith(data, 'Xing', xing) || startsWith(data, 'Info', xing)) {
 		const flags = data.length >= xing + 12 ? data.readUInt32BE(xing + 4) : 0
@@ -550,15 +629,18 @@ const readMp3Duration = async (
 			return (data.readUInt32BE(xing + 8) * frame.samples) / frame.sampleRate
 		}
 	}
+
 	const vbri = offset + 4 + 32
 	if (startsWith(data, 'VBRI', vbri) && data.length >= vbri + 18) {
 		return (data.readUInt32BE(vbri + 14) * frame.samples) / frame.sampleRate
 	}
+
 	const end =
 		source.size >= 128 && startsWith(await source.read(source.size - 128, 3), 'TAG') ? source.size - 128 : source.size
 	const audioBytes = end - start - offset
 	return audioBytes > 0 ? (audioBytes * 8) / frame.bitrate : undefined
 }
+
 const MAX_ID3_TAGS = 4
 const skipId3Tags = async (source: MediaSource): Promise<number> => {
 	let offset = 0
@@ -567,12 +649,15 @@ const skipId3Tags = async (source: MediaSource): Promise<number> => {
 		if (header.length < 10 || !startsWith(header, 'ID3')) {
 			break
 		}
+
 		const size = ((header[6] ?? 0) << 21) | ((header[7] ?? 0) << 14) | ((header[8] ?? 0) << 7) | (header[9] ?? 0)
 		const hasFooter = ((header[5] ?? 0) & 16) !== 0
 		offset += 10 + size + (hasFooter ? 10 : 0)
 	}
+
 	return offset
 }
+
 const MP4_TOP_LEVEL_BOXES = new Set(['ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'pnot'])
 const readAudioDuration = async (source: MediaSource): Promise<number | undefined> => {
 	const head = await source.read(0, 16)
@@ -598,10 +683,12 @@ const readAudioDuration = async (source: MediaSource): Promise<number | undefine
 			duration = await readMp3Duration(source, start, start > 0)
 		}
 	}
+
 	return duration !== undefined && Number.isFinite(duration) && duration > 0 && duration <= 4294967295
 		? duration
 		: undefined
 }
+
 const MAX_AUDIO_STREAM_BYTES = 64 * 1024 * 1024
 
 const readAudioDurationSafely = async (source: MediaSource): Promise<number | undefined> => {
