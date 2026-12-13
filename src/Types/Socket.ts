@@ -30,6 +30,29 @@ export type PossiblyExtendedCacheStore = CacheStore & {
 
 export type PatchedMessageWithRecipientJID = proto.IMessage & { recipientJid?: string }
 
+/**
+ * Opt-in view-once handling. Both flags default to off, which keeps the
+ * historical behavior (WA Web filters): view-once placeholders are acked
+ * without a resend request and the login payload follows the browser tuple.
+ */
+export type ViewOnceOptions = {
+	/**
+	 * Request a placeholder resend (PDO) for `view_once_unavailable_fanout`
+	 * messages instead of acking them without content. Whether the phone
+	 * actually re-sends view-once content to a companion device is up to
+	 * WhatsApp; this only lifts our own exclusion.
+	 */
+	placeholderResend?: boolean
+	/**
+	 * Send an Android login payload (platform ANDROID, no webInfo) while
+	 * keeping the configured browser tuple for pairing/registration, so a
+	 * session paired as Web logs in as Android. Registration is unaffected.
+	 * This is an incoherent device identity and is unproven against
+	 * WhatsApp's device checks; enable only to validate it in isolation.
+	 */
+	spoofAndroid?: boolean
+}
+
 export type SocketConfig = {
 	/** the WS url to connect to WA */
 	waWebSocketUrl: string | URL
@@ -91,6 +114,8 @@ export type SocketConfig = {
 	callOfferCache?: CacheStore
 	/** cache to track placeholder resends */
 	placeholderResendCache?: CacheStore
+	/** opt-in view-once handling; both flags default to off */
+	viewOnce: ViewOnceOptions
 	/** width for link preview images */
 	linkPreviewImageThumbnailWidth: number
 	/** Should Baileys ask the phone for full history, will be received async */

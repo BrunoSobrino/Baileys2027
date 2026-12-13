@@ -126,6 +126,40 @@ export const makeInMemoryStore = (config: BaileysInMemoryStoreConfig = {}) => {
 		return messages[jid]!
 	}
 
+	// Placeholder-resend (PDO) responses arrive under a new message id
+	// (3EB0…) while callers still hold the original placeholder id. Keep a
+	// bounded bidirectional alias map so lookups by either id resolve.
+	const PDO_ALIAS_LIMIT = 1000
+	const pdoAliases = new Map<string, string>()
+
+	const registerPdoAlias = (originalId: string, resendId: string) => {
+		if (!originalId || !resendId || originalId === resendId) {
+			return
+		}
+
+		pdoAliases.set(originalId, resendId)
+		pdoAliases.set(resendId, originalId)
+
+		while (pdoAliases.size > PDO_ALIAS_LIMIT * 2) {
+			const oldest = pdoAliases.keys().next().value as string
+			pdoAliases.delete(oldest)
+		}
+	}
+
+	// Learn aliases from stub parameters: when WhatsApp/the phone reports
+	// the resend id (3EB0…) alongside the original message, correlate them.
+	const learnPdoAlias = (id: string | null | undefined, stubParameters: (string | null | undefined)[] | undefined) => {
+		if (!id || !stubParameters) {
+			return
+		}
+
+		for (const param of stubParameters) {
+			if (param && param !== id && param.startsWith('3EB0')) {
+				registerPdoAlias(id, param)
+			}
+		}
+	}
+
 	const contactsUpsert = (newContacts: Contact[]) => {
 		const oldContacts = new Set(Object.keys(contacts))
 
@@ -192,6 +226,7 @@ export const makeInMemoryStore = (config: BaileysInMemoryStoreConfig = {}) => {
 					const list = assertMessageList(jid)
 
 					list.upsert(msg, 'prepend')
+					learnPdoAlias(msg.key.id, msg.messageStubParameters)
 				}
 
 				logger.debug({ messages: newMessages.length }, 'synced messages')
@@ -315,6 +350,7 @@ export const makeInMemoryStore = (config: BaileysInMemoryStoreConfig = {}) => {
 						const list = assertMessageList(jid)
 
 						list.upsert(msg, 'append')
+						learnPdoAlias(msg.key.id, msg.messageStubParameters)
 
 						if (type === 'notify' && !chats.get(jid)) {
 							ev.emit('chats.upsert', [
@@ -333,6 +369,8 @@ export const makeInMemoryStore = (config: BaileysInMemoryStoreConfig = {}) => {
 
 		ev.on('messages.update', updates => {
 			for (const { update, key } of updates) {
+				learnPdoAlias(key.id, update?.messageStubParameters)
+
 				const list = assertMessageList(jidNormalizedUser(key.remoteJid!))
 
 				if (update?.status) {
@@ -565,7 +603,43 @@ export const makeInMemoryStore = (config: BaileysInMemoryStoreConfig = {}) => {
 			return associations.map(({ labelId }) => labelId)
 		},
 
-		loadMessage: async (jid: string, id: string) => messages[jid]?.get(id),
+		loadMessage: async (jid: string, id: string) => {
+			const direct = messages[jid]?.get(id)
+			if (direct) {
+				return direct
+			}
+
+			const alias = pdoAliases.get(id)
+			return alias ? messages[jid]?.get(alias) : undefined
+		},
+
+		/**
+		 * Finds a message by id across all chats, resolving PDO aliases
+		 * (original placeholder id ↔ resend id) in both directions.
+		 */
+		loadMessageById: async (id: string) => {
+			for (const jid in messages) {
+				const found = messages[jid]?.get(id)
+				if (found) {
+					return found
+				}
+			}
+
+			const alias = pdoAliases.get(id)
+			if (alias) {
+				for (const jid in messages) {
+					const found = messages[jid]?.get(alias)
+					if (found) {
+						return found
+					}
+				}
+			}
+
+			return undefined
+		},
+
+		/** Correlates an original placeholder id with its PDO resend id. */
+		registerPdoAlias,
 
 		mostRecentMessage: async (jid: string) => {
 			const message: WAMessage | undefined = messages[jid]?.array.slice(-1)[0]

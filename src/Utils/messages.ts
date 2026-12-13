@@ -46,6 +46,7 @@ import {
 	type MediaDownloadOptions,
 	toBuffer
 } from './messages-media'
+import { getVideoMetadata, isAnimatedWebp } from './media-metadata'
 import { shouldIncludeReportingToken } from './reporting-utils'
 import { zip } from './zip'
 
@@ -413,7 +414,10 @@ export const prepareWAMessageMedia = async (
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
 	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
-	const requiresOriginalForSomeProcessing = requiresDurationComputation || requiresThumbnailComputation
+	const requiresVideoMetadata =
+		mediaType === 'video' && (typeof uploadData.seconds === 'undefined' || !uploadData.width || !uploadData.height)
+	const requiresOriginalForSomeProcessing =
+		requiresDurationComputation || requiresThumbnailComputation || requiresVideoMetadata
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
 		options.mediaTypeOverride || mediaType,
@@ -456,6 +460,20 @@ export const prepareWAMessageMedia = async (
 				if (requiresDurationComputation) {
 					uploadData.seconds = await getAudioDuration(originalFilePath!)
 					logger?.debug('computed audio duration')
+				}
+
+				if (requiresVideoMetadata) {
+					const videoMetadata = await getVideoMetadata(originalFilePath!)
+					if (typeof uploadData.seconds === 'undefined' && videoMetadata?.seconds) {
+						uploadData.seconds = videoMetadata.seconds
+					}
+
+					if (!uploadData.width && videoMetadata?.width && videoMetadata?.height) {
+						uploadData.width = videoMetadata.width
+						uploadData.height = videoMetadata.height
+					}
+
+					logger?.debug('computed video metadata')
 				}
 
 				if (requiresWaveformProcessing) {
@@ -592,30 +610,6 @@ const isWebPBuffer = (buffer: Buffer): boolean =>
 	buffer[10] === 0x42 &&
 	buffer[11] === 0x50
 
-const isAnimatedWebP = (buffer: Buffer): boolean => {
-	if (!isWebPBuffer(buffer)) {
-		return false
-	}
-
-	let offset = 12
-	while (offset < buffer.length - 8) {
-		const chunkFourCC = buffer.toString('ascii', offset, offset + 4)
-		const chunkSize = buffer.readUInt32LE(offset + 4)
-		if (chunkFourCC === 'VP8X') {
-			const flagsOffset = offset + 8
-			if (flagsOffset < buffer.length && (buffer[flagsOffset]! & 0x02) !== 0) {
-				return true
-			}
-		} else if (chunkFourCC === 'ANIM' || chunkFourCC === 'ANMF') {
-			return true
-		}
-
-		offset += 8 + chunkSize + (chunkSize % 2)
-	}
-
-	return false
-}
-
 /**
  * Prepara un paquete de stickers para enviar (máx. 60 stickers, exige portada).
  * Convierte cada sticker a WebP 512x512, los empaqueta en un ZIP, lo sube
@@ -681,7 +675,7 @@ export const prepareStickerPackMessage = async (
 					let isAnimated = false
 					if (isWebPBuffer(buffer)) {
 						webpBuffer = buffer
-						isAnimated = isAnimatedWebP(buffer)
+						isAnimated = isAnimatedWebp(buffer)
 					} else if (hasSharp) {
 						webpBuffer = await (lib as any).sharp
 							.default(buffer)
@@ -1324,9 +1318,15 @@ export const generateWAMessageFromContent = (
 		contextInfo.quotedMessage = quotedMsg
 
 		// if a participant is quoted, then it must be a group
-		// hence, remoteJid of group must also be entered
-		if (jid !== quoted.key.remoteJid) {
-			contextInfo.remoteJid = quoted.key.remoteJid
+		// hence, remoteJid of group must also be entered; quoting inside the
+		// same chat needs no remoteJid, and the LID/PN alternate form of the
+		// quoted chat still counts as the same chat
+		const quotedChat = quoted.key.remoteJid
+		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+		)
+		if (quotedChat && !isSameChat) {
+			contextInfo.remoteJid = quotedChat
 		}
 
 		if (contextInfo && innerMessage[key]) {

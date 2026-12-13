@@ -132,6 +132,98 @@ const clone = <T>(value: T): T => {
 	return JSON.parse(JSON.stringify(value))
 }
 
+/**
+ * Primitivas GenAI que cargan media descargable. Con `bypassDownload`, la
+ * primera stanza de una tarjeta con alguna de estas va solo con los
+ * submessages (sin `unifiedResponse`) y el contenido completo llega en el
+ * edit posterior: así el cliente no intenta descargar la media de una
+ * unifiedResponse que aún va a ser reemplazada.
+ */
+export const AI_RICH_MEDIA_PRIMITIVES = Object.freeze([
+	'GenAIImagePrimitive',
+	'GenAIImaginePrimitive',
+	'GenAIReelPrimitive',
+	'GenAIPostPrimitive',
+	'GenAIProductItemCardPrimitive',
+	'GenAIVideoPrimitive',
+	'GenAIMapPrimitive',
+	'GenAIFilePrimitive',
+	'GenAIFileLinkPrimitive',
+	'GenAIaeacdsnwHtmlPrimitive',
+	'FOAHtmlPrimitive'
+])
+
+const AI_RICH_MEDIA_PRIMITIVE_SET = new Set<string>(AI_RICH_MEDIA_PRIMITIVES)
+
+/** Busca en profundidad una primitiva media GenAI (`__typename`) en secciones ya construidas. */
+export const hasAIRichMediaPrimitive = (value: unknown, seen = new WeakSet<object>()): boolean => {
+	if (!value || typeof value !== 'object' || seen.has(value)) {
+		return false
+	}
+
+	seen.add(value)
+	if (Array.isArray(value)) {
+		return value.some(item => hasAIRichMediaPrimitive(item, seen))
+	}
+
+	const record = value as Record<string, unknown>
+	if (typeof record.__typename === 'string' && AI_RICH_MEDIA_PRIMITIVE_SET.has(record.__typename)) {
+		return true
+	}
+
+	return Object.values(record).some(item => hasAIRichMediaPrimitive(item, seen))
+}
+
+const richResponseOf = (message: any): any =>
+	message?.richResponseMessage ?? message?.botForwardedMessage?.message?.richResponseMessage
+
+/** ¿El mensaje construido lleva primitivas media en su unifiedResponse? */
+const builtMessageHasMediaPrimitive = (message: any): boolean => {
+	const data = richResponseOf(message)?.unifiedResponse?.data
+	if (!data) {
+		return false
+	}
+
+	const text = Buffer.isBuffer(data) || data instanceof Uint8Array ? Buffer.from(data).toString('utf8') : String(data)
+	for (const candidate of [text, Buffer.from(text, 'base64').toString('utf8')]) {
+		try {
+			if (hasAIRichMediaPrimitive(JSON.parse(candidate))) {
+				return true
+			}
+		} catch {
+			// no es JSON en esta forma; probar la siguiente
+		}
+	}
+
+	return false
+}
+
+/**
+ * Copia del mensaje sin `unifiedResponse` (solo submessages), para la
+ * primera stanza GenAI con media. No muta el mensaje completo, que es el
+ * que viaja después en el edit.
+ */
+export const stripAIRichUnifiedResponse = (message: any): any => {
+	const rich = richResponseOf(message)
+	if (!rich?.unifiedResponse) {
+		return message
+	}
+
+	const richWithoutUnified = { ...rich }
+	delete richWithoutUnified.unifiedResponse
+	if (message.richResponseMessage) {
+		return { ...message, richResponseMessage: richWithoutUnified }
+	}
+
+	return {
+		...message,
+		botForwardedMessage: {
+			...message.botForwardedMessage,
+			message: { ...message.botForwardedMessage.message, richResponseMessage: richWithoutUnified }
+		}
+	}
+}
+
 export interface ExtractIEOptions {
 	extract?: boolean
 	hyperlink?: boolean
@@ -2080,7 +2172,7 @@ export class AIRich extends AIRichBaseBuilder {
 	async sendEdit(
 		jid: string,
 		id: string,
-		{ msg, messageId, additionalNodes = [], ...options }: any = {}
+		{ msg, messageId, additionalNodes = [], additionalAttributes = {}, ...options }: any = {}
 	): Promise<any> {
 		jid = jid ?? this._lastMessageKey?.remoteJid
 		id = id ?? this._lastMessageKey?.id
@@ -2101,7 +2193,11 @@ export class AIRich extends AIRichBaseBuilder {
 
 		await this.#client.relayMessage(jid, msgEdit.message, {
 			messageId: msgEdit.key.id,
-			additionalNodes
+			additionalNodes,
+			// el edit de una tarjeta rica se marca en la stanza, igual que el
+			// edit normal de messages-send; sin esto el cliente lo trata como
+			// protocolMessage suelto y no reemplaza la tarjeta
+			additionalAttributes: { ...additionalAttributes, edit: '1' }
 		})
 
 		return msgEdit
@@ -2133,7 +2229,16 @@ export class AIRich extends AIRichBaseBuilder {
 			AIRich._warnPlaceholderSignature(this.#client)
 		}
 
-		await this.#client.relayMessage(msg.key.remoteJid, msg.message, {
+		// Tarjeta GenAI con media + bypassDownload: la primera stanza va solo
+		// con submessages, sin unifiedResponse; el edit de abajo lleva el
+		// mensaje completo. Sin media se conserva el flujo anterior (completo
+		// primero, edit idéntico después).
+		const firstStanza =
+			includesUnifiedResponse && bypassDownload && builtMessageHasMediaPrimitive(msg.message)
+				? stripAIRichUnifiedResponse(msg.message)
+				: msg.message
+
+		await this.#client.relayMessage(msg.key.remoteJid, firstStanza, {
 			messageId: msg.key.id,
 			additionalNodes,
 			...options
