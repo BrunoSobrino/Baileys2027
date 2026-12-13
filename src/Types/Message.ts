@@ -306,6 +306,45 @@ export type ListInfo = {
 	sections: ListSection[]
 }
 
+/** botón de flujo nativo ya resuelto o en crudo ({id, displayText}) */
+export type InteractiveButton = {
+	name?: string
+	buttonParamsJson?: string
+	id?: string
+	displayText?: string
+	text?: string
+	[key: string]: any
+}
+
+/**
+ * Mensaje interactivo de flujo nativo, p. ej.
+ * `{ interactive: { header: { image: buffer }, body: '…', footer: '…', nativeFlow: { buttons: [] } } }`.
+ * El header acepta media en crudo (Buffer, `{ url }` o stream) igual que el
+ * resto de mensajes de media, o un `imageMessage`/`videoMessage`/`documentMessage`
+ * ya preparado. `buttons` puede ir vacío.
+ */
+export type InteractiveMessageOptions = {
+	header?: {
+		title?: string
+		subtitle?: string
+		image?: WAMediaUpload
+		video?: WAMediaUpload
+		document?: WAMediaUpload
+		mimetype?: string
+		fileName?: string
+		imageMessage?: proto.Message.IImageMessage
+		videoMessage?: proto.Message.IVideoMessage
+		documentMessage?: proto.Message.IDocumentMessage
+		hasMediaAttachment?: boolean
+	}
+	body?: string | { text: string }
+	footer?: string | { text: string }
+	nativeFlow?:
+		| { buttons?: InteractiveButton[]; messageParamsJson?: string; messageVersion?: number }
+		| InteractiveButton[]
+	buttons?: InteractiveButton[]
+}
+
 export type GroupInviteInfo = {
 	inviteCode: string
 	inviteExpiration: number
@@ -425,6 +464,7 @@ export type AnyRegularMessageContent = (
 			/** canción: audio con portada y anuncio externo (título/autor/URL) */
 			song: SongMessageOptions
 	  }
+	| ({ interactive: InteractiveMessageOptions } & Mentionable & Contextable)
 	| SharePhoneNumber
 	| RequestPhoneNumber
 	| { protocolMessage: proto.Message.IProtocolMessage }

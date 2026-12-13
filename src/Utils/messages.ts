@@ -825,7 +825,69 @@ export const generateWAMessageContent = async (
 	options: MessageContentGenerationOptions
 ) => {
 	let m: WAMessageContent = {}
-	if (hasNonNullishProperty(message, 'buttons')) {
+	if (hasNonNullishProperty(message, 'interactive')) {
+		const interactive = message.interactive
+		const header = interactive.header ?? {}
+		const headerMedia: Record<string, unknown> = {}
+		if (header.imageMessage || header.videoMessage || header.documentMessage) {
+			if (header.imageMessage) headerMedia.imageMessage = header.imageMessage
+			if (header.videoMessage) headerMedia.videoMessage = header.videoMessage
+			if (header.documentMessage) headerMedia.documentMessage = header.documentMessage
+		} else if (header.image) {
+			headerMedia.imageMessage = (await prepareWAMessageMedia({ image: header.image }, options)).imageMessage
+		} else if (header.video) {
+			headerMedia.videoMessage = (await prepareWAMessageMedia({ video: header.video }, options)).videoMessage
+		} else if (header.document) {
+			headerMedia.documentMessage = (
+				await prepareWAMessageMedia(
+					{
+						document: header.document,
+						mimetype: header.mimetype ?? 'application/octet-stream',
+						fileName: header.fileName
+					},
+					options
+				)
+			).documentMessage
+		}
+
+		const hasMedia = Object.keys(headerMedia).length > 0
+		const flow = Array.isArray(interactive.nativeFlow) ? { buttons: interactive.nativeFlow } : interactive.nativeFlow
+		const rawButtons = flow?.buttons ?? interactive.buttons ?? []
+		m.interactiveMessage = WAProto.Message.InteractiveMessage.create({
+			...(header.title || header.subtitle || hasMedia
+				? {
+						header: {
+							title: header.title,
+							subtitle: header.subtitle,
+							hasMediaAttachment: header.hasMediaAttachment ?? hasMedia,
+							...headerMedia
+						}
+					}
+				: {}),
+			body: { text: typeof interactive.body === 'string' ? interactive.body : (interactive.body?.text ?? '') },
+			footer:
+				typeof interactive.footer === 'string'
+					? { text: interactive.footer }
+					: interactive.footer
+						? { text: interactive.footer.text }
+						: undefined,
+			nativeFlowMessage: {
+				messageVersion: flow?.messageVersion ?? 1,
+				...(flow?.messageParamsJson ? { messageParamsJson: flow.messageParamsJson } : {}),
+				buttons: rawButtons.filter(Boolean).map(button =>
+					button.name && button.buttonParamsJson !== undefined
+						? { name: button.name, buttonParamsJson: button.buttonParamsJson }
+						: {
+								name: 'quick_reply',
+								buttonParamsJson: JSON.stringify({
+									display_text: button.displayText ?? button.text ?? '',
+									id: button.id ?? button.displayText ?? button.text ?? ''
+								})
+							}
+				)
+			}
+		})
+	} else if (hasNonNullishProperty(message, 'buttons')) {
 		const buttons = message.buttons
 		if (!Array.isArray(buttons) || buttons.length === 0) {
 			throw new Boom('require at least 1 button', { statusCode: 400 })

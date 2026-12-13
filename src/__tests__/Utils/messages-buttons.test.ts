@@ -152,3 +152,64 @@ describe('generateWAMessageContent with list', () => {
 		).rejects.toMatchObject({ output: { statusCode: 400 } })
 	})
 })
+
+describe('generateWAMessageContent with interactive', () => {
+	const uploadOptions: MessageContentGenerationOptions = {
+		upload: async () => ({ mediaUrl: 'https://mmg.whatsapp.net/v/test', directPath: '/v/test' })
+	}
+	// PNG mínimo de 1x1
+	const png = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+		'base64'
+	)
+
+	it('builds an interactiveMessage with a raw Buffer image header and empty nativeFlow buttons', async () => {
+		const content = await generateWAMessageContent(
+			{
+				interactive: {
+					header: { image: png },
+					body: 'Halo dari elaina-baileys 1.5.0',
+					footer: '@rexxhayanasidev/elaina-baileys',
+					nativeFlow: { buttons: [] }
+				}
+			},
+			uploadOptions
+		)
+
+		const interactive = content.interactiveMessage
+		expect(interactive?.body?.text).toBe('Halo dari elaina-baileys 1.5.0')
+		expect(interactive?.footer?.text).toBe('@rexxhayanasidev/elaina-baileys')
+		expect(interactive?.header?.hasMediaAttachment).toBe(true)
+		expect(interactive?.header?.imageMessage?.directPath).toBe('/v/test')
+		expect(interactive?.nativeFlowMessage?.messageVersion).toBe(1)
+		expect(interactive?.nativeFlowMessage?.buttons).toHaveLength(0)
+	})
+
+	it('accepts a stream image header and raw quick-reply buttons', async () => {
+		const { Readable } = await import('stream')
+		const content = await generateWAMessageContent(
+			{
+				interactive: {
+					header: { title: 'Menu', image: { stream: Readable.from(png) } },
+					body: { text: 'Pilih:' },
+					nativeFlow: { buttons: [{ id: 'menu:1', displayText: 'Menu' }] }
+				}
+			},
+			uploadOptions
+		)
+
+		expect(content.interactiveMessage?.header?.title).toBe('Menu')
+		expect(content.interactiveMessage?.header?.imageMessage?.directPath).toBe('/v/test')
+		expect(content.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name).toBe('quick_reply')
+	})
+
+	it('builds an interactiveMessage without header media', async () => {
+		const content = await generateWAMessageContent(
+			{ interactive: { body: 'Halo', nativeFlow: { buttons: [] } } },
+			baseOptions
+		)
+
+		expect(content.interactiveMessage?.body?.text).toBe('Halo')
+		expect(content.interactiveMessage?.header).toBeNull()
+	})
+})
