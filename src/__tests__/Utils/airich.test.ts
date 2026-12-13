@@ -80,6 +80,18 @@ describe('AIRich.send', () => {
 		expect(firstMessage.richResponseMessage.unifiedResponse.data).toBeTruthy()
 	})
 
+	it('does not strip for primitives outside Elaina RICH_MEDIA_TYPENAMES (e.g. GenAIVideoPrimitive)', async () => {
+		const client = makeClient()
+		const rich = new AIRich(client)
+		rich.addSection(AIRich.newLayout('Single', { __typename: 'GenAIVideoPrimitive' }))
+
+		await rich.send('test-group@g.us')
+
+		expect(client.relayMessage).toHaveBeenCalledTimes(2)
+		const [, firstMessage] = client.relayMessage.mock.calls[0] as unknown as [string, any, any]
+		expect(firstMessage.richResponseMessage.unifiedResponse.data).toBeTruthy()
+	})
+
 	it('sends only once when bypassDownload is off', async () => {
 		const client = makeClient()
 		const rich = new AIRich(client)
