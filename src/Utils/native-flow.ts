@@ -18,6 +18,7 @@ export const NATIVE_FLOW_NAMES = Object.freeze([
 	'message_with_link',
 	'message_with_link_status',
 	'quick_reply',
+	'single_select',
 	'cta_call',
 	'cta_url',
 	'cta_catalog',
@@ -53,6 +54,7 @@ const BUTTON_NAME_TO_FLOW = Object.freeze({
 	cta_url: 'cta_url',
 	cta_call: 'cta_call',
 	quick_reply: 'quick_reply',
+	single_select: 'single_select',
 	catalog_message: 'catalog_message',
 	cta_catalog: 'cta_catalog',
 	cta_copy: 'cta_copy',
@@ -72,6 +74,7 @@ const BUTTON_NAME_TO_FLOW = Object.freeze({
 
 export const WEB_SUPPORTED_INTERACTIVE_FLOWS = Object.freeze([
 	'quick_reply',
+	'single_select',
 	'cta_call',
 	'cta_url',
 	'cta_catalog',

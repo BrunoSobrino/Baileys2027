@@ -85,14 +85,7 @@ export type MessageWithContextInfo =
 export type DownloadableMessage = { mediaKey?: Uint8Array | null; directPath?: string | null; url?: string | null }
 
 export type MessageReceiptType =
-	| 'read'
-	| 'read-self'
-	| 'hist_sync'
-	| 'peer_msg'
-	| 'sender'
-	| 'inactive'
-	| 'played'
-	| undefined
+	'read' | 'read-self' | 'hist_sync' | 'peer_msg' | 'sender' | 'inactive' | 'played' | undefined
 
 export type MediaConnInfo = {
 	auth: string
@@ -129,6 +122,13 @@ type Mentionable = {
 type Contextable = {
 	/** add contextInfo to the message */
 	contextInfo?: proto.IContextInfo
+	/**
+	 * Tarjeta de enlace externo (`externalAdReply`) de nivel superior: se
+	 * normaliza a `contextInfo.externalAdReply` sin tener que anidarla.
+	 * Si también va en `contextInfo`, gana la de `contextInfo`.
+	 * `jpegThumbnail` se acepta como alias de `thumbnail`.
+	 */
+	externalAdReply?: proto.ContextInfo.IExternalAdReplyInfo & { jpegThumbnail?: Uint8Array }
 }
 type ViewOnce = {
 	viewOnce?: boolean
@@ -306,14 +306,42 @@ export type ListInfo = {
 	sections: ListSection[]
 }
 
-/** botón de flujo nativo ya resuelto o en crudo ({id, displayText}) */
+/**
+ * Botón de flujo nativo ya resuelto (`{ name, buttonParamsJson }`) o en crudo:
+ * - quick-reply: `{ id, displayText }` (o `{ name: 'quick_reply', displayText, id }`)
+ * - lista: `{ name: 'single_select', title, sections }` (o solo `{ title, sections }`)
+ * - cualquier otro flujo: `{ name, params }` y `params` se serializa tal cual.
+ */
 export type InteractiveButton = {
 	name?: string
 	buttonParamsJson?: string
+	/** parámetros del botón sin serializar; se convierten a `buttonParamsJson` */
+	params?: Record<string, unknown>
 	id?: string
 	displayText?: string
 	text?: string
+	/** título del botón/lista en crudo (`single_select`) */
+	title?: string
+	/** texto del botón que abre la lista (`single_select`) */
+	buttonText?: string
+	sections?: ListSection[]
 	[key: string]: any
+}
+
+/**
+ * Oferta de tiempo limitado del interactivo (bloque etiqueta/código/
+ * vencimiento). Se serializa como `limited_time_offer` dentro de
+ * `messageParamsJson`; `expirationTime` acepta segundos o milisegundos
+ * epoch y se normaliza a segundos, que es lo que espera el cliente.
+ */
+export type InteractiveOffer = {
+	text?: string
+	url?: string
+	copyCode?: string
+	copy_code?: string
+	expirationTime?: number
+	expiration_time?: number
+	expiration_time_ms?: number
 }
 
 /**
@@ -339,8 +367,15 @@ export type InteractiveMessageOptions = {
 	}
 	body?: string | { text: string }
 	footer?: string | { text: string }
+	/** oferta de tiempo limitado; atajo de `limited_time_offer` en `messageParamsJson` */
+	offer?: InteractiveOffer
 	nativeFlow?:
-		| { buttons?: InteractiveButton[]; messageParamsJson?: string; messageVersion?: number }
+		| {
+				buttons?: InteractiveButton[]
+				messageParamsJson?: string
+				messageVersion?: number
+				offer?: InteractiveOffer
+		  }
 		| InteractiveButton[]
 	buttons?: InteractiveButton[]
 }
