@@ -15,6 +15,8 @@ import type {
 	AnyMediaMessageContent,
 	AnyMessageContent,
 	DownloadableMessage,
+	InteractiveButton,
+	InteractiveOffer,
 	MessageContentGenerationOptions,
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
@@ -820,6 +822,71 @@ export const prepareStickerPackMessage = async (
 	return WAProto.Message.StickerPackMessage.fromObject(obj)
 }
 
+/** Vencimiento de oferta en segundos epoch; acepta segundos o milisegundos. */
+export const normalizeOfferExpiration = (offer: InteractiveOffer): number => {
+	const raw = offer.expiration_time_ms ?? offer.expirationTime ?? offer.expiration_time ?? 0
+	if (!raw || !Number.isFinite(raw)) {
+		return 0
+	}
+
+	// epoch en ms supera 1e11 hasta el año 5138; en segundos no llega ahí
+	return raw > 1e11 ? Math.floor(raw / 1000) : Math.floor(raw)
+}
+
+/** Serializa el atajo `offer` como `limited_time_offer` de `messageParamsJson`. */
+export const buildLimitedTimeOffer = (offer: InteractiveOffer) => ({
+	text: offer.text ?? '',
+	url: offer.url ?? '',
+	copy_code: offer.copyCode ?? offer.copy_code ?? '',
+	expiration_time: normalizeOfferExpiration(offer)
+})
+
+/**
+ * Resuelve un botón interactivo en crudo a `{ name, buttonParamsJson }`:
+ * ya resuelto pasa tal cual, `single_select` acepta `{ title, sections }`
+ * sin serializar, `{ name, params }` serializa `params` y el resto cae a
+ * quick-reply con `{ id, displayText }`.
+ */
+export const resolveInteractiveButton = (button: InteractiveButton) => {
+	if (button.name && button.buttonParamsJson !== undefined) {
+		return { name: button.name, buttonParamsJson: button.buttonParamsJson }
+	}
+
+	if (button.name === 'single_select' || (!button.name && button.sections)) {
+		const params = (button.params ?? {}) as Record<string, unknown>
+		const sections = button.sections ?? (params.sections as InteractiveButton['sections']) ?? []
+		return {
+			name: 'single_select',
+			buttonParamsJson: JSON.stringify({
+				...params,
+				title: button.title ?? button.buttonText ?? params.title ?? button.displayText ?? button.text ?? '',
+				sections: sections.map(section => ({
+					title: section.title,
+					rows: (section.rows ?? []).map(row => ({
+						title: row.title,
+						description: row.description ?? '',
+						id: row.id
+					}))
+				}))
+			})
+		}
+	}
+
+	if (button.name && button.name !== 'quick_reply') {
+		return { name: button.name, buttonParamsJson: JSON.stringify(button.params ?? {}) }
+	}
+
+	const displayText = button.displayText ?? button.text ?? ''
+	return {
+		name: 'quick_reply',
+		buttonParamsJson: JSON.stringify({
+			...(button.params ?? {}),
+			display_text: displayText,
+			id: button.id ?? displayText
+		})
+	}
+}
+
 export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
@@ -853,6 +920,22 @@ export const generateWAMessageContent = async (
 		const hasMedia = Object.keys(headerMedia).length > 0
 		const flow = Array.isArray(interactive.nativeFlow) ? { buttons: interactive.nativeFlow } : interactive.nativeFlow
 		const rawButtons = flow?.buttons ?? interactive.buttons ?? []
+		const offer = interactive.offer ?? flow?.offer
+		let messageParamsJson = flow?.messageParamsJson
+		if (offer) {
+			let params: Record<string, unknown> = {}
+			if (messageParamsJson) {
+				try {
+					params = JSON.parse(messageParamsJson)
+				} catch {
+					params = {}
+				}
+			}
+
+			params.limited_time_offer = buildLimitedTimeOffer(offer)
+			messageParamsJson = JSON.stringify(params)
+		}
+
 		m.interactiveMessage = WAProto.Message.InteractiveMessage.create({
 			...(header.title || header.subtitle || hasMedia
 				? {
@@ -873,18 +956,8 @@ export const generateWAMessageContent = async (
 						: undefined,
 			nativeFlowMessage: {
 				messageVersion: flow?.messageVersion ?? 1,
-				...(flow?.messageParamsJson ? { messageParamsJson: flow.messageParamsJson } : {}),
-				buttons: rawButtons.filter(Boolean).map(button =>
-					button.name && button.buttonParamsJson !== undefined
-						? { name: button.name, buttonParamsJson: button.buttonParamsJson }
-						: {
-								name: 'quick_reply',
-								buttonParamsJson: JSON.stringify({
-									display_text: button.displayText ?? button.text ?? '',
-									id: button.id ?? button.displayText ?? button.text ?? ''
-								})
-							}
-				)
+				...(messageParamsJson ? { messageParamsJson } : {}),
+				buttons: rawButtons.filter(Boolean).map(resolveInteractiveButton)
 			}
 		})
 	} else if (hasNonNullishProperty(message, 'buttons')) {
@@ -948,7 +1021,14 @@ export const generateWAMessageContent = async (
 		const extContent = { text: message.text } as WATextMessage
 
 		let urlInfo = message.linkPreview
-		if (typeof urlInfo === 'undefined') {
+		// Con externalAdReply la tarjeta ES la vista previa: si además se
+		// genera el link preview normal (matchedText/title/jpegThumbnail),
+		// el WhatsApp normal oculta la tarjeta y solo Business la dibuja.
+		const hasExternalAdReply = !!(
+			(hasOptionalProperty(message, 'externalAdReply') && message.externalAdReply) ||
+			message.contextInfo?.externalAdReply
+		)
+		if (typeof urlInfo === 'undefined' && !hasExternalAdReply) {
 			urlInfo = await generateLinkPreviewIfRequired(message.text, options.getUrlInfo, options.logger)
 		}
 
@@ -1319,6 +1399,31 @@ export const generateWAMessageContent = async (
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
 		} else if (key!) {
 			key.contextInfo = message.contextInfo
+		}
+	}
+
+	if (hasOptionalProperty(message, 'externalAdReply') && !!message.externalAdReply) {
+		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = m[messageType]
+		if (key) {
+			const { jpegThumbnail, ...externalAdReply } = message.externalAdReply
+			key.contextInfo = key.contextInfo || {}
+			// la forma explícita en contextInfo gana sobre el atajo superior
+			key.contextInfo.externalAdReply = key.contextInfo.externalAdReply ?? {
+				mediaType: 1,
+				...externalAdReply,
+				thumbnail: externalAdReply.thumbnail ?? jpegThumbnail
+			}
+		}
+	}
+
+	// mediaUrl por defecto = sourceUrl, venga la tarjeta por el atajo o por
+	// contextInfo: sin mediaUrl el cliente normal puede no dibujar la tarjeta
+	{
+		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const reply = m[messageType]?.contextInfo?.externalAdReply
+		if (reply && !reply.mediaUrl && reply.sourceUrl) {
+			reply.mediaUrl = reply.sourceUrl
 		}
 	}
 

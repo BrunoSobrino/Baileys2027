@@ -36,6 +36,7 @@ import type {
 import type { BinaryNode } from '../WABinary'
 import { generateMessageIDV2 } from './generics.js'
 import {
+	buildLimitedTimeOffer,
 	generateWAMessage,
 	generateWAMessageFromContent,
 	prepareStickerPackMessage,
@@ -85,9 +86,32 @@ export const resolveNativeFlowButtons = (rawButtons: RawButton | RawButton[]): N
 	const buttons = Array.isArray(rawButtons) ? rawButtons : [rawButtons]
 	return buttons.filter(Boolean).map(b => {
 		if (b.name && b.buttonParamsJson !== undefined) return b as NativeFlowButton // already formatted
-		const text = b.text ?? b.display_text ?? ''
-		if (b.sections)
-			return { name: 'single_select', buttonParamsJson: JSON.stringify({ title: text, sections: b.sections }) }
+		const text = b.text ?? b.displayText ?? b.display_text ?? ''
+		if (b.name === 'single_select' || b.sections) {
+			const params = b.params ?? {}
+			const sections = b.sections ?? params.sections ?? []
+			return {
+				name: 'single_select',
+				buttonParamsJson: JSON.stringify({
+					...params,
+					title: b.title ?? b.buttonText ?? params.title ?? text,
+					sections: sections.map((section: Record<string, any>) => ({
+						title: section.title,
+						rows: (section.rows ?? []).map((row: Record<string, any>) => ({
+							title: row.title,
+							description: row.description ?? '',
+							id: row.id
+						}))
+					}))
+				})
+			}
+		}
+
+		if (b.name === 'quick_reply')
+			return {
+				name: 'quick_reply',
+				buttonParamsJson: JSON.stringify({ ...(b.params ?? {}), display_text: text, id: b.id ?? text })
+			}
 		if (b.url && b.useWebview)
 			return { name: 'cta_open_webview', buttonParamsJson: JSON.stringify({ display_text: text, url: b.url }) }
 		if (b.url)
@@ -127,6 +151,7 @@ export const resolveNativeFlowButtons = (rawButtons: RawButton | RawButton[]): N
 				name: 'transaction_details',
 				buttonParamsJson: JSON.stringify({ display_text: text, ...b.transactionDetails })
 			}
+		if (b.name && b.params) return { name: b.name, buttonParamsJson: JSON.stringify(b.params) }
 		// default: quick_reply
 		return { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: text, id: b.id ?? text }) }
 	})
@@ -371,19 +396,19 @@ export async function handleNativeFlow(
 	content: Record<string, any>,
 	opts: Record<string, any> = {}
 ): Promise<any> {
-	const rawButtons = content.nativeFlow ?? content.interactiveButtons
+	const rawButtons = content.nativeFlow ?? content.interactiveButtons ?? content.buttons ?? []
 	const resolved = resolveNativeFlowButtons(rawButtons)
-	const offerParams = content.offerText
-		? {
-				limited_time_offer: {
+	const offer =
+		content.offer ??
+		(content.offerText
+			? {
 					text: content.offerText,
 					url: content.offerUrl || '',
-					copy_code: content.offerCode || '',
-					expiration_time: content.offerExpiration ? Math.floor(content.offerExpiration / 1000) : 0
+					copyCode: content.offerCode || '',
+					expirationTime: content.offerExpiration ?? 0
 				}
-			}
-		: {}
-	const messageParams: Record<string, any> = { ...offerParams }
+			: undefined)
+	const messageParams: Record<string, any> = {}
 	if (content.optionText) {
 		messageParams.bottom_sheet = {
 			in_thread_buttons_limit: 1,
@@ -394,12 +419,27 @@ export async function handleNativeFlow(
 	}
 
 	if (content.interactiveAsTemplate) {
+		const rest = { ...content }
+		for (const key of [
+			'nativeFlow',
+			'interactiveButtons',
+			'buttons',
+			'offer',
+			'offerText',
+			'offerUrl',
+			'offerCode',
+			'offerExpiration',
+			'optionText',
+			'optionTitle',
+			'interactiveAsTemplate'
+		]) {
+			delete rest[key]
+		}
+
 		return sock.sendMessage(
 			jid,
 			{
-				...content,
-				nativeFlow: undefined,
-				interactiveButtons: undefined,
+				...rest,
 				templateButtons: resolved.map(b => {
 					const p = JSON.parse(b.buttonParamsJson ?? '{}')
 					return b.name === 'cta_url'
@@ -413,12 +453,38 @@ export async function handleNativeFlow(
 		)
 	}
 
+	// sendMessage no tiene rama de nivel superior para nativeFlow: el
+	// contenido válido es { interactive: { header, body, footer, offer,
+	// nativeFlow } }, que es lo que se construye aquí.
+	const header =
+		content.header ??
+		(content.image || content.video || content.document || content.title || content.subtitle
+			? {
+					title: content.title,
+					subtitle: content.subtitle,
+					...(content.image ? { image: content.image } : {}),
+					...(content.video ? { video: content.video } : {}),
+					...(content.document
+						? { document: content.document, mimetype: content.mimetype, fileName: content.fileName }
+						: {})
+				}
+			: undefined)
 	return sock.sendMessage(
 		jid,
 		{
-			...content,
-			nativeFlow: resolved,
-			...(Object.keys(messageParams).length ? { messageParamsJson: JSON.stringify(messageParams) } : {})
+			interactive: {
+				...(header ? { header } : {}),
+				body: content.body ?? content.text ?? '',
+				footer: content.footer,
+				...(offer ? { offer } : {}),
+				nativeFlow: {
+					buttons: resolved,
+					...(Object.keys(messageParams).length ? { messageParamsJson: JSON.stringify(messageParams) } : {})
+				}
+			},
+			...(content.contextInfo ? { contextInfo: content.contextInfo } : {}),
+			...(content.externalAdReply ? { externalAdReply: content.externalAdReply } : {}),
+			...(content.mentions ? { mentions: content.mentions } : {})
 		},
 		opts
 	)
@@ -573,8 +639,24 @@ export class Button {
 		this.params = p
 		return this
 	}
-	setLimitedTimeOffer(exp: number): this {
-		this.params.limited_time_offer = { expiration_time_ms: exp }
+	setLimitedTimeOffer(
+		offer:
+			| number
+			| {
+					text?: string
+					url?: string
+					copyCode?: string
+					copy_code?: string
+					expirationTime?: number
+					expiration_time?: number
+					expiration_time_ms?: number
+			  }
+	): this {
+		// el cliente espera expiration_time en segundos; la forma anterior
+		// guardaba expiration_time_ms, que no dibuja el bloque de oferta
+		this.params.limited_time_offer = buildLimitedTimeOffer(
+			typeof offer === 'number' ? { expirationTime: offer } : offer
+		)
 		return this
 	}
 	setBottomSheet(opts: Record<string, any> = {}): this {
@@ -669,7 +751,11 @@ export class Button {
 			header: this.header,
 			body: { text: this.body },
 			footer: this.footer ? { text: this.footer } : undefined,
-			nativeFlowMessage: { buttons: this.buttons, messageVersion: 1 }
+			nativeFlowMessage: {
+				buttons: this.buttons,
+				...(Object.keys(this.params).length ? { messageParamsJson: JSON.stringify(this.params) } : {}),
+				messageVersion: 1
+			}
 		}
 	}
 
@@ -711,7 +797,16 @@ export class Button {
 		}
 
 		const isSingleSelect = this.buttons.length === 1 && this.buttons[0].name === 'single_select'
-		if (isSingleSelect) {
+		// listMessage no puede llevar header de media, subtítulo ni params
+		// (oferta/bottom_sheet): degradar solo cuando no se pierde nada
+		const headerHasMedia = !!(
+			this.header.imageMessage ||
+			this.header.videoMessage ||
+			this.header.documentMessage ||
+			this.header.locationMessage
+		)
+		const canDegradeToList = isSingleSelect && !headerHasMedia && !this.subtitle && !Object.keys(this.params).length
+		if (canDegradeToList) {
 			const params = JSON.parse(this.buttons[0].buttonParamsJson)
 			return await generateWAMessageFromContent(
 				jid,
