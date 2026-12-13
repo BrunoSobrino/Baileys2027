@@ -30,6 +30,9 @@
 
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
+import { mkdtemp, rm, writeFile } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { PassThrough } from 'stream'
 import { proto } from '../../WAProto/index.js'
 import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
@@ -59,21 +62,15 @@ const mediaInput = (value: WAMediaUpload | string | URL): WAMediaUpload =>
 const isWebp = (buffer: Buffer): boolean =>
 	buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'
 
-const runFfmpeg = async (
-	media: WAMediaUpload | Buffer,
-	options: MessageContentGenerationOptions,
-	outputOptions: string[],
-	errorMessage: string
-): Promise<Buffer> => {
+const runFfmpegFile = async (inputPath: string, outputOptions: string[], errorMessage: string): Promise<Buffer> => {
 	const ffmpeg = await loadFfmpeg()
-	const { stream } = await getStream(mediaInput(media), options.options)
 	const output = new PassThrough()
 	const chunks: Buffer[] = []
 	output.on('data', chunk => chunks.push(chunk as Buffer))
 	await new Promise<void>((resolve, reject) => {
 		output.on('end', resolve)
 		output.on('error', reject)
-		ffmpeg(stream).outputOptions(outputOptions).on('error', reject).pipe(output, { end: true })
+		ffmpeg(inputPath).outputOptions(outputOptions).on('error', reject).pipe(output, { end: true })
 	})
 	const buffer = Buffer.concat(chunks)
 	if (!buffer.length) {
@@ -83,32 +80,111 @@ const runFfmpeg = async (
 	return buffer
 }
 
-const videoToWebp = (video: WAMediaUpload, options: MessageContentGenerationOptions): Promise<Buffer> =>
-	runFfmpeg(
-		video,
-		options,
-		[
-			'-vf',
-			'format=rgba,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
-			'-c:v',
-			'libwebp_anim',
-			'-lossless',
-			'0',
-			'-q:v',
-			'75',
-			'-loop',
-			'0',
-			'-an',
-			'-f',
-			'webp'
-		],
-		'ffmpeg produced an empty animated sticker'
-	)
+const withTempInput = async <T>(source: Buffer, fn: (inputPath: string) => Promise<T>): Promise<T> => {
+	// Entrada por archivo temporal y no por pipe: el pipe no es buscable
+	// y un MP4 con el moov al final puede no demuxarse.
+	const directory = await mkdtemp(join(tmpdir(), 'baileys-audio-sticker-'))
+	try {
+		const inputPath = join(directory, 'input')
+		await writeFile(inputPath, source)
+		return await fn(inputPath)
+	} finally {
+		await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+	}
+}
+
+const runFfmpeg = async (
+	media: WAMediaUpload | Buffer,
+	options: MessageContentGenerationOptions,
+	outputOptions: string[],
+	errorMessage: string
+): Promise<Buffer> => {
+	const { stream } = await getStream(mediaInput(media), options.options)
+	const source = await toBuffer(stream)
+	if (!source.length) {
+		throw new Boom(errorMessage, { statusCode: 400 })
+	}
+
+	return withTempInput(source, inputPath => runFfmpegFile(inputPath, outputOptions, errorMessage))
+}
+
+/**
+ * Límites del sticker animado de WhatsApp: máximo 10 s y 500 KB. Sin
+ * recorte ni tope de tamaño, un video largo genera un WebP de varios MB
+ * que el cliente muestra estático (solo el primer frame), aunque el
+ * payload declare `isAnimated` (verificado en vivo 2026-12-13 con un
+ * video de 62 s). Por eso se codifica con perfiles descendentes de
+ * fps/calidad/tamaño hasta caber, igual que el encoder del bot.
+ */
+export const ANIMATED_STICKER_MAX_SECONDS = 10
+export const ANIMATED_STICKER_MAX_BYTES = 500_000
+
+export type VideoToWebpProfile = { fps: number; quality: number; size: number }
+
+export const videoToWebpProfiles: VideoToWebpProfile[] = [
+	{ fps: 15, quality: 30, size: 512 },
+	{ fps: 12, quality: 24, size: 512 },
+	{ fps: 10, quality: 18, size: 512 },
+	{ fps: 8, quality: 14, size: 512 },
+	{ fps: 8, quality: 20, size: 384 },
+	{ fps: 6, quality: 24, size: 320 },
+	{ fps: 5, quality: 24, size: 256 }
+]
+
+export const buildVideoToWebpOptions = ({ fps, quality, size }: VideoToWebpProfile): string[] => [
+	'-t',
+	String(ANIMATED_STICKER_MAX_SECONDS),
+	'-vf',
+	`format=rgba,fps=${fps},scale=${size}:${size}:force_original_aspect_ratio=decrease,pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
+	'-c:v',
+	'libwebp_anim',
+	'-lossless',
+	'0',
+	'-q:v',
+	String(quality),
+	'-loop',
+	'0',
+	'-an',
+	'-f',
+	'webp'
+]
+
+const videoToWebp = async (
+	video: WAMediaUpload,
+	options: MessageContentGenerationOptions
+): Promise<{ buffer: Buffer; size: number }> => {
+	// Se buferiza y se escribe a un temporal: la entrada por pipe no es
+	// buscable (un MP4 con el moov al final puede no demuxarse) y cada
+	// perfil necesita reintentar sobre la misma fuente.
+	const { stream } = await getStream(mediaInput(video), options.options)
+	const source = await toBuffer(stream)
+	if (!source.length) {
+		throw new Boom('audio sticker video is empty', { statusCode: 400 })
+	}
+
+	return withTempInput(source, async inputPath => {
+		for (const profile of videoToWebpProfiles) {
+			const webp = await runFfmpegFile(
+				inputPath,
+				buildVideoToWebpOptions(profile),
+				'ffmpeg produced an empty animated sticker'
+			)
+			if (webp.length <= ANIMATED_STICKER_MAX_BYTES - 2000) {
+				return { buffer: webp, size: profile.size }
+			}
+		}
+
+		throw new Boom(
+			`animated sticker exceeds the ${ANIMATED_STICKER_MAX_BYTES} byte WhatsApp limit even at the lowest profile`,
+			{ statusCode: 400 }
+		)
+	})
+}
 
 const imageToWebp = async (
 	image: WAMediaUpload,
 	options: MessageContentGenerationOptions
-): Promise<{ buffer: Buffer; isAnimated: boolean; isVideo: boolean }> => {
+): Promise<{ buffer: Buffer; isAnimated: boolean; isVideo: boolean; size?: number }> => {
 	const { stream } = await getStream(mediaInput(image), options.options)
 	const source = await toBuffer(stream)
 	if (isWebp(source)) {
@@ -116,7 +192,8 @@ const imageToWebp = async (
 	}
 
 	if (source.length >= 12 && source.toString('ascii', 4, 8) === 'ftyp') {
-		return { buffer: await videoToWebp(source, options), isAnimated: true, isVideo: true }
+		const visual = await videoToWebp(source, options)
+		return { buffer: visual.buffer, isAnimated: true, isVideo: true, size: visual.size }
 	}
 
 	const lib = await getImageProcessingLibrary()
@@ -151,21 +228,22 @@ const prepareAudio = async (
 		return { media: source, audioOptions }
 	}
 
-	if (source.length >= 12 && source.toString('ascii', 4, 8) === 'ftyp') {
-		if (
-			!AUDIO_MIMETYPES.has(audioOptions.mimetype?.toLowerCase()) ||
-			audioOptions.mimetype === 'audio/ogg; codecs=opus'
-		) {
-			audioOptions.mimetype = 'audio/mp4'
-		}
-
+	if (
+		source.length >= 12 &&
+		source.toString('ascii', 4, 8) === 'ftyp' &&
+		AUDIO_MIMETYPES.has(audioOptions.mimetype?.toLowerCase()) &&
+		audioOptions.mimetype !== 'audio/ogg; codecs=opus'
+	) {
+		// Solo pasa tal cual si el llamador declaró que es audio: un MP4 de
+		// video del que se deriva el sonido también trae ftyp, y pasarlo
+		// entero dejaba el video completo como "audio" sin recortar.
 		return { media: source, audioOptions }
 	}
 
 	const media = await runFfmpeg(
 		source,
 		options,
-		['-vn', '-c:a', 'libopus', '-b:a', '64k', '-f', 'ogg'],
+		['-t', String(ANIMATED_STICKER_MAX_SECONDS), '-vn', '-c:a', 'libopus', '-b:a', '64k', '-f', 'ogg'],
 		'ffmpeg produced empty ogg/opus audio'
 	)
 	audioOptions.mimetype = 'audio/ogg; codecs=opus'
@@ -412,12 +490,12 @@ export const prepareAudioStickerMessage = async (
 
 		const visual = await videoToWebp((videoBuffer ?? source) as WAMediaUpload, options)
 		stickerOptions.mimetype = 'image/webp'
-		stickerOptions.width = 512
-		stickerOptions.height = 512
+		stickerOptions.width = visual.size
+		stickerOptions.height = visual.size
 		stickerMessage = (
 			await prepareWAMessageMedia(
 				{
-					sticker: visual,
+					sticker: visual.buffer,
 					isAnimated,
 					...stickerOptions
 				},
@@ -434,8 +512,8 @@ export const prepareAudioStickerMessage = async (
 		isAnimated = converted.isAnimated
 		stickerOptions.mimetype = 'image/webp'
 		if (converted.isVideo) {
-			stickerOptions.width = 512
-			stickerOptions.height = 512
+			stickerOptions.width = converted.size ?? 512
+			stickerOptions.height = converted.size ?? 512
 		}
 
 		stickerMessage = (
