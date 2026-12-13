@@ -811,8 +811,12 @@ export const EMBEDDED_SCREEN_TABBED_TYPENAME = 'FOAEmbeddedScreenContentTabbed'
 export const EMBEDDED_SCREEN_SINGLE_TYPENAME = 'FOAEmbeddedSingleScreen'
 export const EMBEDDED_SCREEN_CONTEXTUAL_TYPENAME = 'GenAIEmbeddedContextualScreenContent'
 export const EMBEDDED_SCREEN_TAB_TYPENAME = 'FOAUnifiedResponseTab'
-export const AI_RICH_SECTION_TYPENAME = AIRich.SECTION_TYPENAME
-export const AI_RICH_UNIFIED_RESPONSE_TYPENAME = AIRich.UNIFIED_RESPONSE_TYPENAME
+// Literales (no AIRich.*): leer la clase en top-level rompe con TDZ cuando
+// airich.ts se importa directo y el ciclo airich -> messages -> Utils/index
+// -> airich-sections llega aquí antes de inicializar AIRich. Deben coincidir
+// con AIRich.SECTION_TYPENAME / AIRich.UNIFIED_RESPONSE_TYPENAME.
+export const AI_RICH_SECTION_TYPENAME = 'GenAIUnifiedResponseSection'
+export const AI_RICH_UNIFIED_RESPONSE_TYPENAME = 'XMSGGenAIUnifiedResponse'
 export const AI_RICH_UNIFIED_RESPONSE_TYPENAME_APP = 'GenAIUnifiedResponse'
 export const AI_RICH_NESTED_UNIFIED_RESPONSE_TYPENAME = 'GenAINestedUnifiedResponse'
 

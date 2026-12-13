@@ -139,18 +139,14 @@ const clone = <T>(value: T): T => {
  * edit posterior: así el cliente no intenta descargar la media de una
  * unifiedResponse que aún va a ser reemplazada.
  */
+// Conjunto exacto de Elaina 1.5.0 (RICH_MEDIA_TYPENAMES en
+// src/MessageBuilder/index.js, verificado contra la fuente pública
+// 2026-12-13): solo estas cuatro primitivas disparan el strip.
 export const AI_RICH_MEDIA_PRIMITIVES = Object.freeze([
-	'GenAIImagePrimitive',
-	'GenAIImaginePrimitive',
-	'GenAIReelPrimitive',
-	'GenAIPostPrimitive',
-	'GenAIProductItemCardPrimitive',
-	'GenAIVideoPrimitive',
-	'GenAIMapPrimitive',
 	'GenAIFilePrimitive',
-	'GenAIFileLinkPrimitive',
-	'GenAIaeacdsnwHtmlPrimitive',
-	'FOAHtmlPrimitive'
+	'GenAIImaginePrimitive',
+	'GenAIImagePrimitive',
+	'GenAIReelPrimitive'
 ])
 
 const AI_RICH_MEDIA_PRIMITIVE_SET = new Set<string>(AI_RICH_MEDIA_PRIMITIVES)
@@ -175,7 +171,9 @@ export const hasAIRichMediaPrimitive = (value: unknown, seen = new WeakSet<objec
 }
 
 const richResponseOf = (message: any): any =>
-	message?.richResponseMessage ?? message?.botForwardedMessage?.message?.richResponseMessage
+	message?.botForwardedMessage?.message?.richResponseMessage ??
+	message?.botForwardedMessage?.richResponseMessage ??
+	message?.richResponseMessage
 
 /** ¿El mensaje construido lleva primitivas media en su unifiedResponse? */
 const builtMessageHasMediaPrimitive = (message: any): boolean => {
@@ -204,24 +202,38 @@ const builtMessageHasMediaPrimitive = (message: any): boolean => {
  * que viaja después en el edit.
  */
 export const stripAIRichUnifiedResponse = (message: any): any => {
-	const rich = richResponseOf(message)
-	if (!rich?.unifiedResponse) {
-		return message
+	// Como withoutUnifiedResponse de Elaina: quita unifiedResponse de todas
+	// las ubicaciones posibles sin mutar el mensaje completo.
+	const strip = (rich: any) => {
+		if (!rich?.unifiedResponse) {
+			return rich
+		}
+
+		const copy = { ...rich }
+		delete copy.unifiedResponse
+		return copy
 	}
 
-	const richWithoutUnified = { ...rich }
-	delete richWithoutUnified.unifiedResponse
-	if (message.richResponseMessage) {
-		return { ...message, richResponseMessage: richWithoutUnified }
-	}
+	const clone = { ...message }
+	if (clone.botForwardedMessage && typeof clone.botForwardedMessage === 'object') {
+		clone.botForwardedMessage = { ...clone.botForwardedMessage }
+		if (clone.botForwardedMessage.message && typeof clone.botForwardedMessage.message === 'object') {
+			clone.botForwardedMessage.message = {
+				...clone.botForwardedMessage.message,
+				richResponseMessage: strip(clone.botForwardedMessage.message.richResponseMessage)
+			}
+		}
 
-	return {
-		...message,
-		botForwardedMessage: {
-			...message.botForwardedMessage,
-			message: { ...message.botForwardedMessage.message, richResponseMessage: richWithoutUnified }
+		if (clone.botForwardedMessage.richResponseMessage) {
+			clone.botForwardedMessage.richResponseMessage = strip(clone.botForwardedMessage.richResponseMessage)
 		}
 	}
+
+	if (clone.richResponseMessage) {
+		clone.richResponseMessage = strip(clone.richResponseMessage)
+	}
+
+	return clone
 }
 
 export interface ExtractIEOptions {
@@ -2233,10 +2245,14 @@ export class AIRich extends AIRichBaseBuilder {
 		// con submessages, sin unifiedResponse; el edit de abajo lleva el
 		// mensaje completo. Sin media se conserva el flujo anterior (completo
 		// primero, edit idéntico después).
-		const firstStanza =
-			includesUnifiedResponse && bypassDownload && builtMessageHasMediaPrimitive(msg.message)
-				? stripAIRichUnifiedResponse(msg.message)
-				: msg.message
+		// Como Elaina: una unifiedResponse firmada/preservada nunca se quita
+		// de la primera stanza (rompería la firma de Meta).
+		const stripMedia =
+			includesUnifiedResponse &&
+			bypassDownload &&
+			!this._signedUnifiedResponse &&
+			builtMessageHasMediaPrimitive(msg.message)
+		const firstStanza = stripMedia ? stripAIRichUnifiedResponse(msg.message) : msg.message
 
 		await this.#client.relayMessage(msg.key.remoteJid, firstStanza, {
 			messageId: msg.key.id,
