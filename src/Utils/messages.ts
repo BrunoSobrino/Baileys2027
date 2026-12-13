@@ -935,6 +935,7 @@ export const generateWAMessageContent = async (
 			params.limited_time_offer = buildLimitedTimeOffer(offer)
 			messageParamsJson = JSON.stringify(params)
 		}
+
 		m.interactiveMessage = WAProto.Message.InteractiveMessage.create({
 			...(header.title || header.subtitle || hasMedia
 				? {

@@ -419,20 +419,23 @@ export async function handleNativeFlow(
 	}
 
 	if (content.interactiveAsTemplate) {
-		const {
-			nativeFlow,
-			interactiveButtons,
-			buttons,
-			offer: _offer,
-			offerText,
-			offerUrl,
-			offerCode,
-			offerExpiration,
-			optionText,
-			optionTitle,
-			interactiveAsTemplate,
-			...rest
-		} = content
+		const rest = { ...content }
+		for (const key of [
+			'nativeFlow',
+			'interactiveButtons',
+			'buttons',
+			'offer',
+			'offerText',
+			'offerUrl',
+			'offerCode',
+			'offerExpiration',
+			'optionText',
+			'optionTitle',
+			'interactiveAsTemplate'
+		]) {
+			delete rest[key]
+		}
+
 		return sock.sendMessage(
 			jid,
 			{
