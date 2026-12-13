@@ -108,7 +108,11 @@ const qualityOf = (
 }
 
 export type MediaVariantInput =
-	Iterable<WAMessage> | Map<unknown, WAMessage> | Record<string, WAMessage> | null | undefined
+	| Iterable<WAMessage>
+	| Map<unknown, WAMessage>
+	| Record<string, WAMessage>
+	| null
+	| undefined
 
 const asList = (messages: MediaVariantInput): WAMessage[] => {
 	if (!messages) {

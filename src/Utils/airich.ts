@@ -1482,10 +1482,13 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addReels(reelsItems: any = [], { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (!(
-			(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
-			(Array.isArray(reelsItems) && reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-		)) {
+		if (
+			!(
+				(reelsItems && typeof reelsItems === 'object' && !Array.isArray(reelsItems)) ||
+				(Array.isArray(reelsItems) &&
+					reelsItems.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Reels items must be an object or an array of objects')
 		}
 
@@ -1546,11 +1549,13 @@ export class AIRich extends AIRichBaseBuilder {
 		imageUrl: any,
 		{ width, height, status = 'READY', update_text, resolveUrl = false, id, replace, insertAt }: any = {}
 	): this {
-		if (!(
-			typeof imageUrl === 'string' ||
-			Buffer.isBuffer(imageUrl) ||
-			(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
-		)) {
+		if (
+			!(
+				typeof imageUrl === 'string' ||
+				Buffer.isBuffer(imageUrl) ||
+				(Array.isArray(imageUrl) && imageUrl.every(v => typeof v === 'string' || Buffer.isBuffer(v)))
+			)
+		) {
 			throw new TypeError('imageUrl must be string | buffer | array of string/buffer')
 		}
 
@@ -1714,10 +1719,12 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addProduct(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (!(
-			(data && typeof data === 'object' && !Array.isArray(data)) ||
-			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-		)) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Product items must be an object or an array of objects')
 		}
 
@@ -1755,10 +1762,12 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addPost(data: any = {}, { id, replace, insertAt }: ContentIdOptions = {}): this {
-		if (!(
-			(data && typeof data === 'object' && !Array.isArray(data)) ||
-			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-		)) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Post items must be an object or an array of objects')
 		}
 
@@ -1846,10 +1855,12 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addWidget(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (!(
-			(data && typeof data === 'object' && !Array.isArray(data)) ||
-			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-		)) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Widget must be an object or an array of objects')
 		}
 
@@ -1905,10 +1916,12 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addFooterAction(data: any, { layout, id, replace, insertAt, ...options }: any = {}): this {
-		if (!(
-			(data && typeof data === 'object' && !Array.isArray(data)) ||
-			(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
-		)) {
+		if (
+			!(
+				(data && typeof data === 'object' && !Array.isArray(data)) ||
+				(Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+			)
+		) {
 			throw new TypeError('Footer action must be an object or an array of objects')
 		}
 
@@ -1942,10 +1955,9 @@ export class AIRich extends AIRichBaseBuilder {
 	}
 
 	addSuggest(suggestion: string | string[], { scroll = true, layout, id, replace, insertAt }: any = {}): this {
-		if (!(
-			typeof suggestion === 'string' ||
-			(Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string'))
-		)) {
+		if (
+			!(typeof suggestion === 'string' || (Array.isArray(suggestion) && suggestion.every(v => typeof v === 'string')))
+		) {
 			throw new TypeError('Suggestion must be a string or array of strings')
 		}
 

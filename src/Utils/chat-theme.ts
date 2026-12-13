@@ -39,7 +39,8 @@ export const CHAT_THEME_SETTING_TYPE = 34 as proto.Message.ProtocolMessage.Type
 
 const requireChatThemeSetting = () => {
 	const type = (proto.Message as unknown as Record<string, unknown>).ChatThemeSetting as
-		{ fromObject: (obj: Record<string, unknown>) => proto.Message } | undefined
+		| { fromObject: (obj: Record<string, unknown>) => proto.Message }
+		| undefined
 	if (!type?.fromObject) {
 		throw new TypeError(
 			'chat themes need WAProto with Message.ChatThemeSetting (sync the proto from a newer WhatsApp Web snapshot first)'
