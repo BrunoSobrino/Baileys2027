@@ -132,6 +132,98 @@ const clone = <T>(value: T): T => {
 	return JSON.parse(JSON.stringify(value))
 }
 
+/**
+ * Primitivas GenAI que cargan media descargable. Con `bypassDownload`, la
+ * primera stanza de una tarjeta con alguna de estas va solo con los
+ * submessages (sin `unifiedResponse`) y el contenido completo llega en el
+ * edit posterior: así el cliente no intenta descargar la media de una
+ * unifiedResponse que aún va a ser reemplazada.
+ */
+export const AI_RICH_MEDIA_PRIMITIVES = Object.freeze([
+	'GenAIImagePrimitive',
+	'GenAIImaginePrimitive',
+	'GenAIReelPrimitive',
+	'GenAIPostPrimitive',
+	'GenAIProductItemCardPrimitive',
+	'GenAIVideoPrimitive',
+	'GenAIMapPrimitive',
+	'GenAIFilePrimitive',
+	'GenAIFileLinkPrimitive',
+	'GenAIaeacdsnwHtmlPrimitive',
+	'FOAHtmlPrimitive'
+])
+
+const AI_RICH_MEDIA_PRIMITIVE_SET = new Set<string>(AI_RICH_MEDIA_PRIMITIVES)
+
+/** Busca en profundidad una primitiva media GenAI (`__typename`) en secciones ya construidas. */
+export const hasAIRichMediaPrimitive = (value: unknown, seen = new WeakSet<object>()): boolean => {
+	if (!value || typeof value !== 'object' || seen.has(value)) {
+		return false
+	}
+
+	seen.add(value)
+	if (Array.isArray(value)) {
+		return value.some(item => hasAIRichMediaPrimitive(item, seen))
+	}
+
+	const record = value as Record<string, unknown>
+	if (typeof record.__typename === 'string' && AI_RICH_MEDIA_PRIMITIVE_SET.has(record.__typename)) {
+		return true
+	}
+
+	return Object.values(record).some(item => hasAIRichMediaPrimitive(item, seen))
+}
+
+const richResponseOf = (message: any): any =>
+	message?.richResponseMessage ?? message?.botForwardedMessage?.message?.richResponseMessage
+
+/** ¿El mensaje construido lleva primitivas media en su unifiedResponse? */
+const builtMessageHasMediaPrimitive = (message: any): boolean => {
+	const data = richResponseOf(message)?.unifiedResponse?.data
+	if (!data) {
+		return false
+	}
+
+	const text = Buffer.isBuffer(data) || data instanceof Uint8Array ? Buffer.from(data).toString('utf8') : String(data)
+	for (const candidate of [text, Buffer.from(text, 'base64').toString('utf8')]) {
+		try {
+			if (hasAIRichMediaPrimitive(JSON.parse(candidate))) {
+				return true
+			}
+		} catch {
+			// no es JSON en esta forma; probar la siguiente
+		}
+	}
+
+	return false
+}
+
+/**
+ * Copia del mensaje sin `unifiedResponse` (solo submessages), para la
+ * primera stanza GenAI con media. No muta el mensaje completo, que es el
+ * que viaja después en el edit.
+ */
+export const stripAIRichUnifiedResponse = (message: any): any => {
+	const rich = richResponseOf(message)
+	if (!rich?.unifiedResponse) {
+		return message
+	}
+
+	const richWithoutUnified = { ...rich }
+	delete richWithoutUnified.unifiedResponse
+	if (message.richResponseMessage) {
+		return { ...message, richResponseMessage: richWithoutUnified }
+	}
+
+	return {
+		...message,
+		botForwardedMessage: {
+			...message.botForwardedMessage,
+			message: { ...message.botForwardedMessage.message, richResponseMessage: richWithoutUnified }
+		}
+	}
+}
+
 export interface ExtractIEOptions {
 	extract?: boolean
 	hyperlink?: boolean
@@ -470,7 +562,7 @@ export class Toolkit {
 		return extractIE(text, { extract, hyperlink, citation, latex, deeplink })
 	}
 
-	static async resize(buffer: Buffer, x: number, y: number, fit: string = 'cover'): Promise<Buffer> {
+	static async resize(buffer: Buffer, x: number, y: number, fit = 'cover'): Promise<Buffer> {
 		if (!Buffer.isBuffer(buffer) || !buffer.length) {
 			throw new Error(
 				'resize needs image bytes, got ' +
@@ -525,7 +617,7 @@ export class Toolkit {
 		}
 	}
 
-	static async toUrl(_client: SocketClient, path: any, mediaType: string = 'document'): Promise<any> {
+	static async toUrl(_client: SocketClient, path: any, mediaType = 'document'): Promise<any> {
 		if (!path) {
 			throw new Error('Url or buffer needed')
 		}
@@ -537,7 +629,7 @@ export class Toolkit {
 			{
 				upload: _client.waUploadToServer,
 				jid: '@newsletter'
-			} as any
+			}
 		)
 
 		return (Object.values(media)[0] as { url?: string })?.url
@@ -546,7 +638,7 @@ export class Toolkit {
 	static async resolveMedia(
 		_client: SocketClient,
 		media: any,
-		mediaType: string = 'image',
+		mediaType = 'image',
 		{ resolveUrl = false, resolveWAUrl = false, result = 'url', resize = false, width = 300, height = 300 }: any = {}
 	): Promise<any> {
 		const isUrl = (str: any): boolean => /^https?:\/\/.+/i.test(str)
@@ -814,10 +906,10 @@ export class Toolkit {
 }
 
 export class AIRichBaseBuilder {
-	protected _title: string = ''
-	protected _subtitle: string = ''
-	protected _body: string = ''
-	protected _footer: string = ''
+	protected _title = ''
+	protected _subtitle = ''
+	protected _body = ''
+	protected _footer = ''
 	protected _contextInfo: Record<string, any> = {}
 	protected _extraPayload: Record<string, any> = {}
 
@@ -2080,7 +2172,7 @@ export class AIRich extends AIRichBaseBuilder {
 	async sendEdit(
 		jid: string,
 		id: string,
-		{ msg, messageId, additionalNodes = [], ...options }: any = {}
+		{ msg, messageId, additionalNodes = [], additionalAttributes = {}, ...options }: any = {}
 	): Promise<any> {
 		jid = jid ?? this._lastMessageKey?.remoteJid
 		id = id ?? this._lastMessageKey?.id
@@ -2101,7 +2193,11 @@ export class AIRich extends AIRichBaseBuilder {
 
 		await this.#client.relayMessage(jid, msgEdit.message, {
 			messageId: msgEdit.key.id,
-			additionalNodes
+			additionalNodes,
+			// el edit de una tarjeta rica se marca en la stanza, igual que el
+			// edit normal de messages-send; sin esto el cliente lo trata como
+			// protocolMessage suelto y no reemplaza la tarjeta
+			additionalAttributes: { ...additionalAttributes, edit: '1' }
 		})
 
 		return msgEdit
@@ -2133,7 +2229,16 @@ export class AIRich extends AIRichBaseBuilder {
 			AIRich._warnPlaceholderSignature(this.#client)
 		}
 
-		await this.#client.relayMessage(msg.key.remoteJid, msg.message, {
+		// Tarjeta GenAI con media + bypassDownload: la primera stanza va solo
+		// con submessages, sin unifiedResponse; el edit de abajo lleva el
+		// mensaje completo. Sin media se conserva el flujo anterior (completo
+		// primero, edit idéntico después).
+		const firstStanza =
+			includesUnifiedResponse && bypassDownload && builtMessageHasMediaPrimitive(msg.message)
+				? stripAIRichUnifiedResponse(msg.message)
+				: msg.message
+
+		await this.#client.relayMessage(msg.key.remoteJid, firstStanza, {
 			messageId: msg.key.id,
 			additionalNodes,
 			...options
@@ -2157,7 +2262,7 @@ export class AIRich extends AIRichBaseBuilder {
 
 	static VERSION = VERSION
 
-	static tokenizer(code: string, lang: string = 'javascript'): any {
+	static tokenizer(code: string, lang = 'javascript'): any {
 		const keywordsMap: Record<string, Set<string>> = {
 			javascript: new Set([
 				'break',
@@ -2680,7 +2785,9 @@ export class AIRich extends AIRichBaseBuilder {
 
 			const last = tokens[tokens.length - 1]
 
-			if (last && last.highlightType === type) {
+			const sameType = last?.highlightType === type
+
+			if (last && sameType) {
 				last.codeContent += content
 			} else {
 				tokens.push({
@@ -2952,7 +3059,7 @@ export class AIRich extends AIRichBaseBuilder {
 
 	static BOT_ENTRY_POINT_META_AI_FORWARD = 31
 
-	static wrapRichResponse(richResponseMessage: any, forwardWrapper: boolean = false): any {
+	static wrapRichResponse(richResponseMessage: any, forwardWrapper = false): any {
 		return forwardWrapper ? { botForwardedMessage: { message: { richResponseMessage } } } : { richResponseMessage }
 	}
 
@@ -3228,7 +3335,7 @@ export class AIRich extends AIRichBaseBuilder {
 			return submessages.length === 1 ? (submessages[0] ?? null) : (submessages[index] ?? null)
 		})
 
-		if (id && this._idIndex.has(id) && !(hasReplace && this._resolveTarget(replace as any)?.id === id)) {
+		if (id && this._idIndex.has(id) && !(hasReplace && this._resolveTarget(replace)?.id === id)) {
 			throw new DuplicateIdError(id)
 		}
 
@@ -3241,7 +3348,7 @@ export class AIRich extends AIRichBaseBuilder {
 				throw new ContentValidationError('replace only supports adding exactly one node')
 			}
 
-			const target = this._resolveNodeIndex(replace as any)
+			const target = this._resolveNodeIndex(replace)
 
 			if (!target) {
 				throw new ContentValidationError('Target node could not be resolved')
@@ -3267,7 +3374,7 @@ export class AIRich extends AIRichBaseBuilder {
 		}
 
 		if (hasInsertAt) {
-			const target = this._resolveNodeIndex(insertAt as any)
+			const target = this._resolveNodeIndex(insertAt)
 
 			if (!target) {
 				throw new ContentValidationError('Target node could not be resolved')
@@ -3337,7 +3444,7 @@ export class AIRich extends AIRichBaseBuilder {
 				throw new ContentValidationError('replace only supports adding exactly one submessage')
 			}
 
-			const target = this._resolveNodeIndex(replace as any)
+			const target = this._resolveNodeIndex(replace)
 			const oldNode = this._nodes[target.index]
 			// newNodes.length === 1 was checked above, so the node exists
 			const newNode = newNodes[0]!
@@ -3357,7 +3464,7 @@ export class AIRich extends AIRichBaseBuilder {
 		}
 
 		if (hasInsertAt) {
-			const target = this._resolveNodeIndex(insertAt as any)
+			const target = this._resolveNodeIndex(insertAt)
 			const insertIndex = target.offset < 0 ? target.index : target.index + 1
 
 			this._nodes.splice(insertIndex, 0, ...newNodes)

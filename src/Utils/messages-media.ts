@@ -4,7 +4,6 @@ import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
 import type { Agent } from 'https'
-import type { IAudioMetadata } from 'music-metadata'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Readable, Transform } from 'stream'
@@ -28,6 +27,7 @@ import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer, jidNorma
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
 import type { ILogger } from './logger'
+import { getAudioDuration as readAudioDuration, getVideoMetadata, type VideoMetadata } from './media-metadata'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -224,21 +224,9 @@ export const mediaMessageSHA256B64 = (message: WAMessageContent) => {
 	return media?.fileSha256 && Buffer.from(media.fileSha256).toString('base64')
 }
 
+/** duración en segundos sin music-metadata (parsers puros en media-metadata.ts) */
 export async function getAudioDuration(buffer: Buffer | string | Readable) {
-	const musicMetadata = await import('music-metadata')
-	let metadata: IAudioMetadata
-	const options = {
-		duration: true
-	}
-	if (Buffer.isBuffer(buffer)) {
-		metadata = await musicMetadata.parseBuffer(buffer, undefined, options)
-	} else if (typeof buffer === 'string') {
-		metadata = await musicMetadata.parseFile(buffer, options)
-	} else {
-		metadata = await musicMetadata.parseStream(buffer, undefined, options)
-	}
-
-	return metadata.format.duration
+	return readAudioDuration(buffer)
 }
 
 /**
@@ -337,6 +325,7 @@ export async function generateThumbnail(
 ) {
 	let thumbnail: string | undefined
 	let originalImageDimensions: { width: number; height: number } | undefined
+	let videoMetadata: VideoMetadata | undefined
 	if (mediaType === 'image') {
 		const { buffer, original } = await extractImageThumb(file)
 		thumbnail = buffer.toString('base64')
@@ -347,6 +336,13 @@ export async function generateThumbnail(
 			}
 		}
 	} else if (mediaType === 'video') {
+		// duración/dimensiones desde el moov, sin ffmpeg; si el contenedor no
+		// es MP4/MOV queda undefined y solo va la miniatura
+		videoMetadata = await getVideoMetadata(file).catch(() => undefined)
+		if (videoMetadata?.width && videoMetadata?.height) {
+			originalImageDimensions = { width: videoMetadata.width, height: videoMetadata.height }
+		}
+
 		const imgFilename = join(getTmpFilesDirectory(), generateMessageIDV2() + '.jpg')
 		try {
 			await extractVideoThumb(file, imgFilename, '00:00:00', { width: 32, height: 32 })
@@ -361,7 +357,8 @@ export async function generateThumbnail(
 
 	return {
 		thumbnail,
-		originalImageDimensions
+		originalImageDimensions,
+		videoMetadata
 	}
 }
 

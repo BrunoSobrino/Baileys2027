@@ -33,6 +33,7 @@ import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } 
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { getVideoMetadata, isAnimatedWebp } from './media-metadata'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -413,7 +414,10 @@ export const prepareWAMessageMedia = async (
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
 	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
-	const requiresOriginalForSomeProcessing = requiresDurationComputation || requiresThumbnailComputation
+	const requiresVideoMetadata =
+		mediaType === 'video' && (typeof uploadData.seconds === 'undefined' || !uploadData.width || !uploadData.height)
+	const requiresOriginalForSomeProcessing =
+		requiresDurationComputation || requiresThumbnailComputation || requiresVideoMetadata
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
 		options.mediaTypeOverride || mediaType,
@@ -458,6 +462,20 @@ export const prepareWAMessageMedia = async (
 					logger?.debug('computed audio duration')
 				}
 
+				if (requiresVideoMetadata) {
+					const videoMetadata = await getVideoMetadata(originalFilePath!)
+					if (typeof uploadData.seconds === 'undefined' && videoMetadata?.seconds) {
+						uploadData.seconds = videoMetadata.seconds
+					}
+
+					if (!uploadData.width && videoMetadata?.width && videoMetadata?.height) {
+						uploadData.width = videoMetadata.width
+						uploadData.height = videoMetadata.height
+					}
+
+					logger?.debug('computed video metadata')
+				}
+
 				if (requiresWaveformProcessing) {
 					uploadData.waveform = await getAudioWaveform(originalFilePath!, logger)
 					logger?.debug('processed waveform')
@@ -495,7 +513,7 @@ export const prepareWAMessageMedia = async (
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
 			media: undefined
-		} as any)
+		})
 	})
 
 	if (uploadData.ptv) {
@@ -592,30 +610,6 @@ const isWebPBuffer = (buffer: Buffer): boolean =>
 	buffer[10] === 0x42 &&
 	buffer[11] === 0x50
 
-const isAnimatedWebP = (buffer: Buffer): boolean => {
-	if (!isWebPBuffer(buffer)) {
-		return false
-	}
-
-	let offset = 12
-	while (offset < buffer.length - 8) {
-		const chunkFourCC = buffer.toString('ascii', offset, offset + 4)
-		const chunkSize = buffer.readUInt32LE(offset + 4)
-		if (chunkFourCC === 'VP8X') {
-			const flagsOffset = offset + 8
-			if (flagsOffset < buffer.length && (buffer[flagsOffset]! & 0x02) !== 0) {
-				return true
-			}
-		} else if (chunkFourCC === 'ANIM' || chunkFourCC === 'ANMF') {
-			return true
-		}
-
-		offset += 8 + chunkSize + (chunkSize % 2)
-	}
-
-	return false
-}
-
 /**
  * Prepara un paquete de stickers para enviar (máx. 60 stickers, exige portada).
  * Convierte cada sticker a WebP 512x512, los empaqueta en un ZIP, lo sube
@@ -681,7 +675,7 @@ export const prepareStickerPackMessage = async (
 					let isAnimated = false
 					if (isWebPBuffer(buffer)) {
 						webpBuffer = buffer
-						isAnimated = isAnimatedWebP(buffer)
+						isAnimated = isAnimatedWebp(buffer)
 					} else if (hasSharp) {
 						webpBuffer = await (lib as any).sharp
 							.default(buffer)
@@ -749,7 +743,7 @@ export const prepareStickerPackMessage = async (
 	const stickerPackUpload = await encryptedStream(zipBuffer, 'sticker-pack', { logger, opts: options.options })
 	let stickerPackUploadResult: any
 	try {
-		stickerPackUploadResult = await options.upload!(stickerPackUpload.encFilePath, {
+		stickerPackUploadResult = await options.upload(stickerPackUpload.encFilePath, {
 			fileEncSha256B64: stickerPackUpload.fileEncSha256.toString('base64'),
 			mediaType: 'sticker-pack',
 			timeoutMs: options.mediaUploadTimeoutMs
@@ -797,7 +791,7 @@ export const prepareStickerPackMessage = async (
 		})
 		let thumbUploadResult: any
 		try {
-			thumbUploadResult = await options.upload!(thumbUpload.encFilePath, {
+			thumbUploadResult = await options.upload(thumbUpload.encFilePath, {
 				fileEncSha256B64: thumbUpload.fileEncSha256.toString('base64'),
 				mediaType: 'thumbnail-sticker-pack',
 				timeoutMs: options.mediaUploadTimeoutMs
@@ -1193,7 +1187,7 @@ export const generateWAMessageContent = async (
 			)
 		}
 
-		m = await prepareWAMessageMedia({ audio, ...rest, mimetype } as AnyMediaMessageContent, options)
+		m = await prepareWAMessageMedia({ audio, ...rest, mimetype }, options)
 		const thumbnail = artwork ? await songThumbnail(artwork, thumbnailWidth, options.logger) : undefined
 		if (m.audioMessage) {
 			m.audioMessage.contextInfo = {
@@ -1202,7 +1196,7 @@ export const generateWAMessageContent = async (
 					title: title || DEFAULT_MESSAGE_TITLE,
 					body: author,
 					thumbnail,
-					mediaType: mediaType as proto.ContextInfo.ExternalAdReplyInfo.MediaType,
+					mediaType: mediaType,
 					renderLargerThumbnail: !!largeThumbnail,
 					showAdAttribution: false,
 					sourceUrl: url,
@@ -1324,9 +1318,15 @@ export const generateWAMessageFromContent = (
 		contextInfo.quotedMessage = quotedMsg
 
 		// if a participant is quoted, then it must be a group
-		// hence, remoteJid of group must also be entered
-		if (jid !== quoted.key.remoteJid) {
-			contextInfo.remoteJid = quoted.key.remoteJid
+		// hence, remoteJid of group must also be entered; quoting inside the
+		// same chat needs no remoteJid, and the LID/PN alternate form of the
+		// quoted chat still counts as the same chat
+		const quotedChat = quoted.key.remoteJid
+		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+		)
+		if (quotedChat && !isSameChat) {
+			contextInfo.remoteJid = quotedChat
 		}
 
 		if (contextInfo && innerMessage[key]) {

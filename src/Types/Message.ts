@@ -239,6 +239,8 @@ export type AnyMediaMessageContent = (
 			jpegThumbnail?: string
 			/** if set to true, will send as a `video note` */
 			ptv?: boolean
+			/** duración del video en segundos; si falta se calcula desde el moov MP4/MOV */
+			seconds?: number
 	  } & Mentionable &
 			Contextable &
 			WithDimensions)

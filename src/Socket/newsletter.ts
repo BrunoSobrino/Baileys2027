@@ -1,10 +1,63 @@
+import { Boom } from '@hapi/boom'
 import type { NewsletterCreateResponse, SocketConfig, WAMediaUpload } from '../Types'
-import type { NewsletterMetadata, NewsletterUpdate } from '../Types'
+import type {
+	NewsletterAdminProfileSettingResult,
+	NewsletterMetadata,
+	NewsletterMetadataInput,
+	NewsletterMetadataOptions,
+	NewsletterMetadataType,
+	NewsletterUpdate,
+	NewsletterViewRole
+} from '../Types'
 import { QueryIds, XWAPaths } from '../Types'
 import { generateProfilePicture } from '../Utils/messages-media'
 import { getBinaryNodeChild } from '../WABinary'
 import { makeGroupsSocket } from './groups'
 import { executeWMexQuery as genericExecuteWMexQuery } from './mex'
+
+const NEWSLETTER_METADATA_TYPES: ReadonlySet<string> = new Set(['JID', 'INVITE'])
+const NEWSLETTER_VIEW_ROLES: ReadonlySet<string> = new Set(['GUEST', 'ADMIN', 'OWNER', 'SUBSCRIBER'])
+
+/**
+ * Normalizes a newsletter metadata lookup to the MEX input shape: the type is
+ * always sent as `JID`/`INVITE` and `view_role` is always present (default
+ * `GUEST`), validated against the roles WhatsApp accepts.
+ */
+export const toNewsletterMetadataInput = (type: string, key: string, viewRole?: string): NewsletterMetadataInput => {
+	const inputType = String(type).toUpperCase()
+	if (!NEWSLETTER_METADATA_TYPES.has(inputType)) {
+		throw new Boom('newsletter metadata type must be jid or invite', { statusCode: 400, data: { type } })
+	}
+
+	const role = String(viewRole ?? 'GUEST').toUpperCase()
+	if (!NEWSLETTER_VIEW_ROLES.has(role)) {
+		throw new Boom(`newsletter view role must be one of ${[...NEWSLETTER_VIEW_ROLES].join(', ')}`, {
+			statusCode: 400,
+			data: { viewRole }
+		})
+	}
+
+	return { key, type: inputType as NewsletterMetadataType, view_role: role as NewsletterViewRole }
+}
+
+export const toNewsletterAdminProfileSettingInput = (jid: string, enabled: boolean) => {
+	if (typeof jid !== 'string' || !jid.endsWith('@newsletter')) {
+		throw new Boom(`${JSON.stringify(jid)} is not a newsletter jid`, { statusCode: 400, data: { jid } })
+	}
+
+	if (typeof enabled !== 'boolean') {
+		throw new Boom('newsletter admin profile setting must be a boolean', { statusCode: 400, data: { enabled } })
+	}
+
+	return {
+		newsletter_id: jid,
+		updates: {
+			settings: {
+				admin_profiles_enabled: enabled
+			}
+		}
+	}
+}
 
 const parseNewsletterCreateResponse = (response: NewsletterCreateResponse): NewsletterMetadata => {
 	const { id, thread_metadata: thread, viewer_metadata: viewer } = response
@@ -53,11 +106,11 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		const variables = {
 			newsletter_id: jid,
 			updates: {
-				...updates,
-				settings: null
+				settings: null,
+				...updates
 			}
 		}
-		return executeWMexQuery(variables, QueryIds.UPDATE_METADATA, 'xwa2_newsletter_update')
+		return executeWMexQuery(variables, QueryIds.UPDATE_METADATA, XWAPaths.xwa2_newsletter_update)
 	}
 
 	return {
@@ -87,16 +140,30 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 			)
 		},
 
-		newsletterMetadata: async (type: 'invite' | 'jid', key: string) => {
-			const variables = {
-				fetch_creation_time: true,
-				fetch_full_image: true,
-				fetch_viewer_metadata: true,
-				input: {
-					key,
-					type: type.toUpperCase()
-				}
+		newsletterMetadata: async (
+			type: 'invite' | 'jid' | NewsletterMetadataType,
+			key: string,
+			options: NewsletterMetadataOptions = {}
+		) => {
+			const variables: Record<string, unknown> = {
+				fetch_creation_time: options.fetchCreationTime ?? true,
+				fetch_full_image: options.fetchFullImage ?? true,
+				fetch_viewer_metadata: options.fetchViewerMetadata ?? true,
+				input: toNewsletterMetadataInput(type, key, options.viewRole)
 			}
+			// Only sent when requested, so existing calls keep their previous wire shape apart from view_role
+			if (options.fetchPinnedMessages !== undefined) {
+				variables.fetch_pinned_messages = options.fetchPinnedMessages
+			}
+
+			if (options.fetchStatusMetadata !== undefined) {
+				variables.fetch_status_metadata = options.fetchStatusMetadata
+			}
+
+			if (options.fetchWamoSub !== undefined) {
+				variables.fetch_wamo_sub = options.fetchWamoSub
+			}
+
 			const result = await executeWMexQuery<unknown>(variables, QueryIds.METADATA, XWAPaths.xwa2_newsletter_metadata)
 			return parseNewsletterMetadata(result)
 		},
@@ -119,6 +186,23 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 
 		newsletterUpdateName: async (jid: string, name: string) => {
 			return await newsletterUpdate(jid, { name })
+		},
+
+		newsletterUpdateAdminProfileSetting: async (
+			jid: string,
+			enabled: boolean
+		): Promise<NewsletterAdminProfileSettingResult> => {
+			// Dedicated settings mutation: only `settings.admin_profiles_enabled` is sent,
+			// through its own MEX document, nothing else.
+			const response = await executeWMexQuery<{ id?: string; state?: { type?: string } }>(
+				toNewsletterAdminProfileSettingInput(jid, enabled),
+				QueryIds.UPDATE_ADMIN_PROFILE_SETTING,
+				XWAPaths.xwa2_newsletter_update
+			)
+			return {
+				id: response?.id ?? jid,
+				state: response?.state?.type
+			}
 		},
 
 		newsletterUpdateDescription: async (jid: string, description: string) => {

@@ -13,8 +13,11 @@ export enum XWAPaths {
 	xwa2_newsletter_change_owner = 'xwa2_newsletter_change_owner',
 	xwa2_newsletter_demote = 'xwa2_newsletter_demote',
 	xwa2_newsletter_delete_v2 = 'xwa2_newsletter_delete_v2',
+	xwa2_newsletter_update = 'xwa2_newsletter_update',
 	xwa2_fetch_account_reachout_timelock = 'xwa2_fetch_account_reachout_timelock',
-	xwa2_message_capping_info = 'xwa2_message_capping_info'
+	xwa2_message_capping_info = 'xwa2_message_capping_info',
+	xwa_product_catalog_get_product_catalog = 'xwa_product_catalog_get_product_catalog',
+	xwa_product_catalog_get_collections = 'xwa_product_catalog_get_collections'
 }
 
 export enum QueryIds {
@@ -31,12 +34,40 @@ export enum QueryIds {
 	DEMOTE = '6551828931592903',
 	DELETE = '30062808666639665',
 	REACHOUT_TIMELOCK = '23983697327930364',
-	MESSAGE_CAPPING_INFO = '24503548349331633'
+	MESSAGE_CAPPING_INFO = '24503548349331633',
+	UPDATE_ADMIN_PROFILE_SETTING = '28226671310350649',
+	CATALOG = '29516483177936279',
+	CATALOG_COLLECTIONS = '29398139243143451'
 }
 export type NewsletterUpdate = {
 	name?: string
 	description?: string
 	picture?: string
+	settings?: {
+		admin_profiles_enabled?: boolean
+		reaction_codes?: {
+			value: 'ALL' | 'BASIC' | 'NONE' | 'BLOCKLIST'
+		}
+	} | null
+}
+export type NewsletterMetadataType = 'JID' | 'INVITE'
+export type NewsletterMetadataInput = {
+	key: string
+	type: NewsletterMetadataType
+	view_role: NewsletterViewRole
+}
+export type NewsletterMetadataOptions = {
+	viewRole?: NewsletterViewRole | Lowercase<NewsletterViewRole>
+	fetchCreationTime?: boolean
+	fetchFullImage?: boolean
+	fetchViewerMetadata?: boolean
+	fetchPinnedMessages?: boolean
+	fetchStatusMetadata?: boolean
+	fetchWamoSub?: boolean
+}
+export type NewsletterAdminProfileSettingResult = {
+	id: string
+	state?: string
 }
 export interface NewsletterCreateResponse {
 	id: string

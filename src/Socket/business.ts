@@ -1,9 +1,17 @@
-import type { GetCatalogOptions, ProductCreate, ProductUpdate, SocketConfig, WAMediaUpload } from '../Types'
+import {
+	type GetCatalogOptions,
+	type ProductCreate,
+	type ProductUpdate,
+	QueryIds,
+	type SocketConfig,
+	type WAMediaUpload,
+	XWAPaths
+} from '../Types'
 import type { UpdateBussinesProfileProps } from '../Types/Bussines'
 import { getRawMediaUploadData } from '../Utils'
 import {
-	parseCatalogNode,
-	parseCollectionsNode,
+	parseCatalogGraphQL,
+	parseCollectionsGraphQL,
 	parseOrderDetailsNode,
 	parseProductNode,
 	toProductNode,
@@ -12,10 +20,11 @@ import {
 import { type BinaryNode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary'
 import { getBinaryNodeChild } from '../WABinary/generic-utils'
 import { makeMessagesRecvSocket } from './messages-recv'
+import { executeWMexQuery } from './mex'
 
 export const makeBusinessSocket = (config: SocketConfig) => {
 	const sock = makeMessagesRecvSocket(config)
-	const { authState, query, waUploadToServer } = sock
+	const { authState, query, waUploadToServer, generateMessageTag } = sock
 
 	const updateBussinesProfile = async (args: UpdateBussinesProfileProps) => {
 		const node: BinaryNode[] = []
@@ -154,101 +163,51 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		})
 	}
 
+	const catalogJid = (jid?: string) => jidNormalizedUser(jid || authState.creds.me?.lid || authState.creds.me?.id)
+
+	// Catálogo y colecciones por MEX GraphQL (antes iq w:biz:catalog); la
+	// forma devuelta es la misma de siempre ({ products, nextPageCursor }).
 	const getCatalog = async ({ jid, limit, cursor }: GetCatalogOptions) => {
-		jid = jid || authState.creds.me?.id
-		jid = jidNormalizedUser(jid)
-
-		const queryParamNodes: BinaryNode[] = [
+		const response = await executeWMexQuery(
 			{
-				tag: 'limit',
-				attrs: {},
-				content: Buffer.from((limit || 10).toString())
-			},
-			{
-				tag: 'width',
-				attrs: {},
-				content: Buffer.from('100')
-			},
-			{
-				tag: 'height',
-				attrs: {},
-				content: Buffer.from('100')
-			}
-		]
-
-		if (cursor) {
-			queryParamNodes.push({
-				tag: 'after',
-				attrs: {},
-				content: cursor
-			})
-		}
-
-		const result = await query({
-			tag: 'iq',
-			attrs: {
-				to: S_WHATSAPP_NET,
-				type: 'get',
-				xmlns: 'w:biz:catalog'
-			},
-			content: [
-				{
-					tag: 'product_catalog',
-					attrs: {
-						jid,
-						allow_shop_source: 'true'
-					},
-					content: queryParamNodes
+				request: {
+					product_catalog: {
+						jid: catalogJid(jid),
+						allow_shop_source: 'ALLOWSHOPSOURCE_TRUE',
+						width: '100',
+						height: '100',
+						limit: String(limit || 10),
+						...(cursor ? { after: cursor } : {})
+					}
 				}
-			]
-		})
-		return parseCatalogNode(result)
+			},
+			QueryIds.CATALOG,
+			XWAPaths.xwa_product_catalog_get_product_catalog,
+			query,
+			generateMessageTag
+		)
+		return parseCatalogGraphQL(response)
 	}
 
 	const getCollections = async (jid?: string, limit = 51) => {
-		jid = jid || authState.creds.me?.id
-		jid = jidNormalizedUser(jid)
-		const result = await query({
-			tag: 'iq',
-			attrs: {
-				to: S_WHATSAPP_NET,
-				type: 'get',
-				xmlns: 'w:biz:catalog',
-				smax_id: '35'
-			},
-			content: [
-				{
-					tag: 'collections',
-					attrs: {
-						biz_jid: jid
-					},
-					content: [
-						{
-							tag: 'collection_limit',
-							attrs: {},
-							content: Buffer.from(limit.toString())
-						},
-						{
-							tag: 'item_limit',
-							attrs: {},
-							content: Buffer.from(limit.toString())
-						},
-						{
-							tag: 'width',
-							attrs: {},
-							content: Buffer.from('100')
-						},
-						{
-							tag: 'height',
-							attrs: {},
-							content: Buffer.from('100')
-						}
-					]
+		const response = await executeWMexQuery(
+			{
+				request: {
+					collections: {
+						biz_jid: catalogJid(jid),
+						collection_limit: String(limit),
+						item_limit: String(limit),
+						width: '100',
+						height: '100'
+					}
 				}
-			]
-		})
-
-		return parseCollectionsNode(result)
+			},
+			QueryIds.CATALOG_COLLECTIONS,
+			XWAPaths.xwa_product_catalog_get_collections,
+			query,
+			generateMessageTag
+		)
+		return parseCollectionsGraphQL(response)
 	}
 
 	const getOrderDetails = async (orderId: string, tokenBase64: string) => {

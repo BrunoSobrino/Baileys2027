@@ -34,8 +34,11 @@ const ANDROID_USER_AGENT = {
 	osBuildNumber: 'BP2A.250605.031.A2'
 } as const
 
-const getUserAgent = (config: SocketConfig): proto.ClientPayload.IUserAgent => {
-	const isAndroid = isAndroidBrowser(config.browser)
+const getUserAgent = (config: SocketConfig, spoofAndroid = false): proto.ClientPayload.IUserAgent => {
+	// spoofAndroid only ever applies to the login payload (see
+	// generateLoginNode): the session keeps its configured browser tuple
+	// for pairing/registration but reports the Android device above.
+	const isAndroid = spoofAndroid || isAndroidBrowser(config.browser)
 	return {
 		appVersion: {
 			primary: config.version[0],
@@ -73,14 +76,14 @@ const getWebInfo = (config: SocketConfig): proto.ClientPayload.IWebInfo => {
 	return { webSubPlatform }
 }
 
-const getClientPayload = (config: SocketConfig) => {
+const getClientPayload = (config: SocketConfig, spoofAndroid = false) => {
 	const payload: proto.IClientPayload = {
 		connectType: proto.ClientPayload.ConnectType.WIFI_UNKNOWN,
 		connectReason: proto.ClientPayload.ConnectReason.USER_ACTIVATED,
-		userAgent: getUserAgent(config)
+		userAgent: getUserAgent(config, spoofAndroid)
 	}
 
-	if (!isAndroidBrowser(config.browser)) {
+	if (!spoofAndroid && !isAndroidBrowser(config.browser)) {
 		payload.webInfo = getWebInfo(config)
 	}
 
@@ -94,7 +97,7 @@ const getClientPayload = (config: SocketConfig) => {
 export const generateLoginNode = (userJid: string, config: SocketConfig): proto.IClientPayload => {
 	const { user, device } = jidDecode(userJid)!
 	const payload: proto.IClientPayload = {
-		...getClientPayload(config),
+		...getClientPayload(config, config.viewOnce?.spoofAndroid === true),
 		passive: true,
 		pull: true,
 		username: +user,

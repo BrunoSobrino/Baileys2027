@@ -31,7 +31,6 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { PassThrough } from 'stream'
 import { proto } from '../../WAProto/index.js'
-import type { MediaType } from '../Defaults/index.js'
 import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
 import { encryptedStream, getStream, toBuffer } from './messages-media.js'
 
@@ -231,7 +230,9 @@ const CHAT_STOCK_WALLPAPER_IDS = Object.freeze([
 	'wallpaper_lion_HP_001',
 	'wallpaper_badger_HP_001',
 	'wallpaper_bird_HP_001',
-	'wallpaper_snake_HP_001'
+	'wallpaper_snake_HP_001',
+	'wallpaper_happy_new_year_2027_001',
+	'wallpaper_midnight_2027_001'
 ])
 const CHAT_SCHEME_IDS = new Set(Object.values(CHAT_THEME_PRESETS))
 const CHAT_ANIMATED_WALLPAPER_IDS = new Set<string>(Object.values(CHAT_ANIMATED_WALLPAPER_PRESETS))
@@ -348,17 +349,19 @@ const resolveStockWallpaper = (value: unknown): string => {
 	return id
 }
 
+export type ChatThemeWallpaper = string | Buffer | Uint8Array | URL | { url: string | URL }
+
 export type ChatThemeContent =
 	| string
 	| Buffer
 	| Uint8Array
 	| URL
 	| {
-			theme?: string | Buffer | Uint8Array | URL
+			theme?: ChatThemeWallpaper
 			bubble?: string
 			colorSchemeId?: string
 			color?: string
-			wallpaper?: string | Buffer | Uint8Array | URL
+			wallpaper?: ChatThemeWallpaper
 			stockWallpaper?: string
 			animatedWallpaper?: string
 			themeScheme?: string
@@ -395,7 +398,7 @@ const normalizeContent = (content: ChatThemeContent | undefined | null): Record<
 			return { color: value }
 		}
 
-		return { wallpaper: content }
+		return { wallpaper: value }
 	}
 
 	if (Buffer.isBuffer(content) || content instanceof Uint8Array || content instanceof URL) {
@@ -409,16 +412,32 @@ const normalizeContent = (content: ChatThemeContent | undefined | null): Record<
 	return { ...content }
 }
 
-const normalizeWallpaper = (wallpaper: string | Buffer | Uint8Array | URL): WAMediaUpload => {
-	if (typeof wallpaper === 'string' || wallpaper instanceof URL) {
-		return { url: wallpaper } as unknown as WAMediaUpload
+/**
+ * Normaliza el fondo a `WAMediaUpload`: los enlaces se recortan (espacios al
+ * pegar) y el esquema http(s) se baja a minúsculas, porque la detección de
+ * URL de `getStream` es sensible a mayúsculas y un `HTTPS://…` caería como
+ * ruta de archivo local.
+ */
+export const normalizeChatThemeWallpaper = (wallpaper: ChatThemeWallpaper): WAMediaUpload => {
+	if (typeof wallpaper === 'string') {
+		const url = wallpaper.trim().replace(/^https?:\/\//i, scheme => scheme.toLowerCase())
+		return { url }
+	}
+
+	if (wallpaper instanceof URL) {
+		return { url: wallpaper.toString() }
+	}
+
+	if (!Buffer.isBuffer(wallpaper) && !(wallpaper instanceof Uint8Array) && typeof wallpaper.url !== 'undefined') {
+		const { url } = normalizeChatThemeWallpaper(wallpaper.url) as { url: string }
+		return { ...wallpaper, url }
 	}
 
 	if (!Buffer.isBuffer(wallpaper) && wallpaper instanceof Uint8Array) {
 		return Buffer.from(wallpaper)
 	}
 
-	return wallpaper as WAMediaUpload
+	return wallpaper
 }
 
 const isGif = (buffer: Buffer): boolean =>
@@ -436,11 +455,8 @@ export type ChatThemeOptions = Omit<MessageContentGenerationOptions, 'upload'> &
 	) => Promise<{ directPath?: string }>
 }
 
-const prepareWallpaper = async (
-	wallpaper: string | Buffer | Uint8Array | URL,
-	options: ChatThemeOptions
-): Promise<Buffer> => {
-	const { stream } = await getStream(normalizeWallpaper(wallpaper), options.options)
+const prepareWallpaper = async (wallpaper: ChatThemeWallpaper, options: ChatThemeOptions): Promise<Buffer> => {
+	const { stream } = await getStream(normalizeChatThemeWallpaper(wallpaper), options.options)
 	const source = await toBuffer(stream)
 	if (!source.length) {
 		throw new Boom('chat wallpaper is empty', { statusCode: 400 })
@@ -467,7 +483,7 @@ const prepareWallpaper = async (
 	}
 }
 
-const uploadWallpaper = async (wallpaper: string | Buffer | Uint8Array | URL, options: ChatThemeOptions) => {
+const uploadWallpaper = async (wallpaper: ChatThemeWallpaper, options: ChatThemeOptions) => {
 	if (typeof options.upload !== 'function') {
 		throw new Boom('setThemeGroup wallpaper needs an uploaded media backend', { statusCode: 500 })
 	}
@@ -476,7 +492,7 @@ const uploadWallpaper = async (wallpaper: string | Buffer | Uint8Array | URL, op
 	// `encryptedStream` en Baileys2027 no acepta el 4º parámetro `hkdfInfo` de
 	// Elaina ('Chat Wallpaper'): la info sale de MEDIA_HKDF_KEY_MAPPING, que
 	// debe ganar la entrada 'chat-wallpaper' (ver cabecera).
-	const encrypted = await encryptedStream(media, 'chat-wallpaper' as MediaType, {
+	const encrypted = await encryptedStream(media, 'chat-wallpaper', {
 		logger: options.logger,
 		opts: options.options
 	})
@@ -575,7 +591,7 @@ export const prepareChatThemeMessages = async (
 			) {
 				input.color = value
 			} else {
-				input.wallpaper = input.theme
+				input.wallpaper = value
 			}
 		} else {
 			input.wallpaper = input.theme

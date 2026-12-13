@@ -49,6 +49,69 @@ export const parseCollectionsNode = (node: BinaryNode) => {
 	}
 }
 
+type GraphQLRecord = Record<string, unknown>
+
+const asRecord = (value: unknown): GraphQLRecord => (value && typeof value === 'object' ? (value as GraphQLRecord) : {})
+
+const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
+const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const isTrueValue = (value: unknown): boolean => value === true || value === 'true'
+
+/** producto del catálogo MEX GraphQL, en la misma forma que parseProductNode */
+export const parseProductGraphQL = (rawProduct: unknown): Product => {
+	const product = asRecord(rawProduct)
+	const media = asRecord(product.media)
+	const image = asRecord(asArray(media.images)[0])
+	const statusInfo = asRecord(product.status_info)
+	return {
+		id: asString(product.id),
+		imageUrls: {
+			requested: asString(image.request_image_url),
+			original: asString(image.original_image_url)
+		},
+		reviewStatus: {
+			whatsapp: asString(statusInfo.status)
+		},
+		availability: 'in stock',
+		name: asString(product.name),
+		retailerId: typeof product.retailer_id === 'string' ? product.retailer_id : undefined,
+		url: typeof product.url === 'string' ? product.url : undefined,
+		description: asString(product.description),
+		price: Number(product.price ?? 0),
+		currency: asString(product.currency),
+		isHidden: isTrueValue(product.is_hidden)
+	}
+}
+
+/** respuesta MEX del catálogo, misma forma que parseCatalogNode */
+export const parseCatalogGraphQL = (response: unknown) => {
+	const catalog = asRecord(asRecord(response).product_catalog)
+	const paging = asRecord(catalog.paging)
+	return {
+		products: asArray(catalog.products).map(parseProductGraphQL),
+		nextPageCursor: typeof paging.after === 'string' && paging.after ? paging.after : undefined
+	}
+}
+
+/** respuesta MEX de colecciones, misma forma que parseCollectionsNode */
+export const parseCollectionsGraphQL = (response: unknown) => ({
+	collections: asArray(asRecord(response).collections).map<CatalogCollection>(rawCollection => {
+		const collection = asRecord(rawCollection)
+		const statusInfo = asRecord(collection.status_info)
+		return {
+			id: asString(collection.id),
+			name: asString(collection.name),
+			products: asArray(collection.products).map(parseProductGraphQL),
+			status: {
+				status: asString(statusInfo.status),
+				canAppeal: isTrueValue(statusInfo.can_appeal)
+			}
+		}
+	})
+})
+
 export const parseOrderDetailsNode = (node: BinaryNode) => {
 	const orderNode = getBinaryNodeChild(node, 'order')
 	const products = getBinaryNodeChildren(orderNode, 'product').map<OrderProduct>(productNode => {

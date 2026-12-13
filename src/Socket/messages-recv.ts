@@ -1683,10 +1683,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// Check if this is eligible for placeholder resend (matching WA Web filters).
 						const unavailableNode = getBinaryNodeChild(node, 'unavailable')
 						const unavailableType = unavailableNode?.attrs?.type
+						// view_once_unavailable_fanout is excluded by default (WA Web
+						// filter); viewOnce.placeholderResend opts in to requesting
+						// the content from the phone via PDO instead of acking the
+						// placeholder without it.
 						if (
 							unavailableType === 'bot_unavailable_fanout' ||
 							unavailableType === 'hosted_unavailable_fanout' ||
-							unavailableType === 'view_once_unavailable_fanout'
+							(unavailableType === 'view_once_unavailable_fanout' && !config.viewOnce?.placeholderResend)
 						) {
 							logger.debug(
 								{ msgId: msg.key.id, unavailableType },

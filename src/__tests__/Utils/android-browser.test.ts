@@ -84,3 +84,38 @@ describe('Android login/registration payload', () => {
 		}
 	})
 })
+
+describe('viewOnce.spoofAndroid', () => {
+	const spoofConfig = (browser: SocketConfig['browser'], spoofAndroid?: boolean) =>
+		({
+			version,
+			countryCode: 'US',
+			browser,
+			syncFullHistory: false,
+			viewOnce: { spoofAndroid }
+		}) as unknown as SocketConfig
+
+	it('login payload becomes Android with a desktop tuple when enabled', () => {
+		const payload = generateLoginNode('12345@s.whatsapp.net', spoofConfig(Browsers.ubuntu('Chrome'), true))
+		expect(payload.userAgent!.platform).toBe(proto.ClientPayload.UserAgent.Platform.ANDROID)
+		expect(payload.userAgent!.device).toBe('Pixel 9')
+		expect(payload.userAgent!.osVersion).toBe('16')
+		expect(payload.webInfo).toBeFalsy()
+	})
+
+	it('login payload stays web when disabled or absent', () => {
+		for (const spoof of [false, undefined]) {
+			const payload = generateLoginNode('12345@s.whatsapp.net', spoofConfig(Browsers.ubuntu('Chrome'), spoof))
+			expect(payload.userAgent!.platform).toBe(proto.ClientPayload.UserAgent.Platform.WEB)
+			expect(payload.webInfo).toBeTruthy()
+		}
+	})
+
+	it('registration payload is never spoofed', () => {
+		const node = generateRegistrationNode(registrationKeys, spoofConfig(Browsers.ubuntu('Chrome'), true))
+		expect(node.userAgent!.platform).toBe(proto.ClientPayload.UserAgent.Platform.WEB)
+		expect(node.webInfo).toBeTruthy()
+		const deviceProps = proto.DeviceProps.decode(node.devicePairingData!.deviceProps as Uint8Array)
+		expect(deviceProps.platformType).not.toBe(proto.DeviceProps.PlatformType.ANDROID_PHONE)
+	})
+})

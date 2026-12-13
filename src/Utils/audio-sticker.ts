@@ -10,15 +10,13 @@
  * - Elaina aporta el pipeline de conversión completo: video→WebP animado,
  *   imagen→WebP (con detección de animado), audio→Opus/ogg, y detección de
  *   Ogg/Opus y MP4 ya válidos sin reconvertir. El bot no tenía esa conversión.
- * - El bot aporta lo que Elaina da por hecho: el proto. El WAProto de
- *   Baileys2027 NO tiene el campo `Message.audioStickerMessage` (134) ni
- *   `StickerMessage.audioMessage` (26); el bot lo resolvió a mano con un
- *   wrapper protobuf codificado a mano + parche del encoder
- *   (`buildSoundStickerWrapper` / `installSoundStickerEncoder`).
- * - Por eso este port devuelve la misma forma que Elaina, pero en el cable
- *   los campos se pierden hasta que se sincronice el WAProto: hay que
- *   combinarlo con el encoder del bot (PR #450) o esperar al proto sync.
- *   La asignación de `audioMessage` va con cast por ese mismo motivo.
+ * - El WAProto actual ya trae `Message.audioStickerMessage`,
+ *   `StickerMessage.audioMessage`/`emojis` y `MediaDomainInfo`, así que el
+ *   payload completo (wrapper, emoji, `mediaDomainInfo` E2EE en sticker y
+ *   audio, `messageSecret`) va tal cual en el cable.
+ * - Reuse: un sticker/audio ya subido (con `mediaKey` y url/directPath, p.
+ *   ej. el de un mensaje citado) se reusa sin re-descargar ni re-subir; solo
+ *   imagen/video citados se descargan, porque hay que transcodificarlos.
  *
  * Adaptaciones a Baileys2027:
  * - `loadFfmpeg` vivía en el `optional-media.js` de Elaina, que NO se porta
@@ -31,10 +29,13 @@
  */
 
 import { Boom } from '@hapi/boom'
+import { randomBytes } from 'crypto'
 import { PassThrough } from 'stream'
-import type { AnyMediaMessageContent, MessageContentGenerationOptions, WAMediaUpload, WAMessageContent } from '../Types'
-import { prepareWAMessageMedia } from './messages.js'
-import { getImageProcessingLibrary, getStream, toBuffer } from './messages-media.js'
+import { proto } from '../../WAProto/index.js'
+import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
+import { isAnimatedWebp } from './media-metadata.js'
+import { normalizeMessageContent, prepareWAMessageMedia } from './messages.js'
+import { downloadContentFromMessage, getImageProcessingLibrary, getStream, toBuffer } from './messages-media.js'
 
 /** Carga perezosa de `fluent-ffmpeg` (peer opcional): solo se importa si se usa. */
 const loadFfmpeg = async (): Promise<any> => {
@@ -53,29 +54,10 @@ const AUDIO_MIMETYPES = new Set(['audio/ogg; codecs=opus', 'audio/mp4', 'audio/m
 const STICKER_MIMETYPES = new Set(['image/webp', 'application/was'])
 
 const mediaInput = (value: WAMediaUpload | string | URL): WAMediaUpload =>
-	typeof value === 'string' || value instanceof URL ? { url: value } : (value as WAMediaUpload)
+	typeof value === 'string' || value instanceof URL ? { url: value } : value
 
 const isWebp = (buffer: Buffer): boolean =>
 	buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'
-
-const isAnimatedWebp = (buffer: Buffer): boolean => {
-	let offset = 12
-	while (offset + 8 <= buffer.length) {
-		const chunk = buffer.toString('ascii', offset, offset + 4)
-		const size = buffer.readUInt32LE(offset + 4)
-		if (chunk === 'ANIM' || chunk === 'ANMF') {
-			return true
-		}
-
-		if (chunk === 'VP8X' && offset + 8 < buffer.length && (buffer[offset + 8] ?? 0) & 0x02) {
-			return true
-		}
-
-		offset += 8 + size + (size % 2)
-	}
-
-	return false
-}
 
 const runFfmpeg = async (
 	media: WAMediaUpload | Buffer,
@@ -84,7 +66,7 @@ const runFfmpeg = async (
 	errorMessage: string
 ): Promise<Buffer> => {
 	const ffmpeg = await loadFfmpeg()
-	const { stream } = await getStream(mediaInput(media as WAMediaUpload), options.options)
+	const { stream } = await getStream(mediaInput(media), options.options)
 	const output = new PassThrough()
 	const chunks: Buffer[] = []
 	output.on('data', chunk => chunks.push(chunk as Buffer))
@@ -190,40 +172,205 @@ const prepareAudio = async (
 	return { media, audioOptions }
 }
 
+/** Media cruda (subir/convertir) o un mensaje ya recibido del que reusar la media. */
+export type AudioStickerSource =
+	| WAMediaUpload
+	| string
+	| URL
+	| proto.IMessage
+	| { message?: proto.IMessage }
+	| proto.Message.IStickerMessage
+	| proto.Message.IAudioMessage
+	| proto.Message.IImageMessage
+	| proto.Message.IVideoMessage
+
 export type AudioStickerContent = {
-	sticker?: WAMediaUpload
-	image?: WAMediaUpload
-	video?: WAMediaUpload
-	audio?: WAMediaUpload
-	audioUrl?: WAMediaUpload
+	sticker?: AudioStickerSource
+	image?: AudioStickerSource
+	video?: AudioStickerSource
+	/** Mensaje citado del que tomar el visual y/o el audio si no se pasan. */
+	quoted?: AudioStickerSource
+	reply?: AudioStickerSource
+	audio?: AudioStickerSource
+	audioUrl?: AudioStickerSource
+	/** Emoji del sticker; por defecto el altavoz que pone WhatsApp. */
+	emojis?: string
+	messageSecret?: Uint8Array
 	stickerOptions?: Record<string, any>
 	audioOptions?: Record<string, any>
 }
 
-/**
- * Forma del mensaje con sonido. `audioStickerMessage` (campo 134) no existe
- * aún en el WAProto de Baileys2027: el objeto se devuelve tal cual y el
- * codificador protobuf lo descarta hasta el proto sync (o hasta pasarlo por
- * el encoder del bot, PR #450).
- */
 export type AudioStickerMessageContent = {
-	audioStickerMessage: { message: WAMessageContent }
+	messageContextInfo: { messageSecret: Uint8Array }
+	audioStickerMessage: { message: { stickerMessage: proto.Message.IStickerMessage } }
+}
+
+type MediaMessageLike = Record<string, any>
+
+const isNil = (value: unknown): value is null | undefined => value === null || value === undefined
+
+const withMediaDomainInfo = <T extends MediaMessageLike>(message: T): T => {
+	if (!message?.mediaKey) {
+		return message
+	}
+
+	return {
+		...message,
+		contextInfo: {
+			...(message.contextInfo || {}),
+			mediaDomainInfo: {
+				mediaKeyDomain: proto.MediaKeyDomain.MEDIA_KEY_DOMAIN_E2EE,
+				e2EeMediaKey: message.mediaKey
+			}
+		}
+	}
+}
+
+const isBinary = (value: unknown): boolean => Buffer.isBuffer(value) || value instanceof Uint8Array
+
+const isStream = (value: unknown): boolean =>
+	!!value && typeof value === 'object' && typeof (value as { pipe?: unknown }).pipe === 'function'
+
+const isMessageLike = (value: unknown): value is MediaMessageLike =>
+	!!value && typeof value === 'object' && !isBinary(value) && !isStream(value) && !(value instanceof URL)
+
+const messageContent = (value: unknown): MediaMessageLike | undefined => {
+	if (!isMessageLike(value)) {
+		return undefined
+	}
+
+	const message = (value as { message?: unknown }).message ?? value
+	if (!message || typeof message !== 'object' || isBinary(message) || isStream(message)) {
+		return undefined
+	}
+
+	const normalized = normalizeMessageContent(message) as MediaMessageLike | undefined
+	// un audio sticker citado viene envuelto: el sticker vive dentro
+	const inner = normalized?.audioStickerMessage?.message
+	return inner ? messageContent(inner) : normalized
+}
+
+const mediaField = (value: unknown, field: string): MediaMessageLike | undefined => {
+	const content = messageContent(value)
+	return content && typeof content === 'object' ? content[field] : undefined
+}
+
+const downloadMessageMedia = async (
+	message: MediaMessageLike,
+	type: 'image' | 'video' | 'audio',
+	options: MessageContentGenerationOptions
+): Promise<Buffer> => {
+	if (!message?.mediaKey || !(message.directPath || message.url)) {
+		throw new Boom(`quoted ${type} has no mediaKey/url; pass the media itself instead`, { statusCode: 400 })
+	}
+
+	const stream = await downloadContentFromMessage(message, type, { options: options.options ?? {} })
+	return toBuffer(stream)
+}
+
+const reuseSticker = (stickerMessage: MediaMessageLike): proto.Message.IStickerMessage => {
+	if (!stickerMessage?.mediaKey || !(stickerMessage.directPath || stickerMessage.url)) {
+		throw new Boom('quoted sticker has no mediaKey/url; pass the sticker media itself instead', { statusCode: 400 })
+	}
+
+	return {
+		...stickerMessage,
+		stickerSentTs: stickerMessage.stickerSentTs ?? Date.now()
+	}
+}
+
+const reusableAudio = (audioMessage: MediaMessageLike | undefined): proto.Message.IAudioMessage | undefined => {
+	if (!audioMessage?.mediaKey || !(audioMessage.directPath || audioMessage.url)) {
+		return undefined
+	}
+
+	return {
+		...audioMessage,
+		ptt: false,
+		viewOnce: false
+	}
+}
+
+const directMedia = (value: unknown, mimetype: string): MediaMessageLike | undefined =>
+	isMessageLike(value) &&
+	value.mediaKey &&
+	(value.url || value.directPath) &&
+	String(value.mimetype ?? '')
+		.toLowerCase()
+		.startsWith(mimetype)
+		? value
+		: undefined
+
+const directSticker = (value: unknown): MediaMessageLike | undefined =>
+	isMessageLike(value) &&
+	value.mediaKey &&
+	(value.url || value.directPath) &&
+	STICKER_MIMETYPES.has(String(value.mimetype ?? 'image/webp').toLowerCase())
+		? value
+		: undefined
+
+const quotedAudioOf = (value: unknown): MediaMessageLike | undefined =>
+	directMedia(value, 'audio/') ?? mediaField(value, 'audioMessage') ?? mediaField(value, 'stickerMessage')?.audioMessage
+
+/**
+ * Arma el payload completo de un sticker con sonido a partir de un
+ * `stickerMessage` y un `audioMessage` ya subidos: wrapper
+ * `audioStickerMessage`, emoji, `mediaDomainInfo` E2EE en ambos y
+ * `messageSecret` propio.
+ */
+export const buildAudioStickerMessage = (
+	stickerMessage: proto.Message.IStickerMessage,
+	audioMessage: proto.Message.IAudioMessage,
+	options: { emojis?: string; messageSecret?: Uint8Array } = {}
+): AudioStickerMessageContent => {
+	if (!stickerMessage || !audioMessage) {
+		throw new Boom('buildAudioStickerMessage needs stickerMessage and audioMessage', { statusCode: 400 })
+	}
+
+	const sticker: proto.Message.IStickerMessage = withMediaDomainInfo({
+		...stickerMessage,
+		emojis: options.emojis ?? stickerMessage.emojis ?? '🔊',
+		audioMessage: withMediaDomainInfo({ ...audioMessage })
+	})
+	return {
+		messageContextInfo: {
+			messageSecret: options.messageSecret || randomBytes(32)
+		},
+		audioStickerMessage: {
+			message: { stickerMessage: sticker }
+		}
+	}
 }
 
 export const prepareAudioStickerMessage = async (
-	content: AudioStickerContent,
+	input: AudioStickerContent,
 	options: MessageContentGenerationOptions = {} as MessageContentGenerationOptions
 ): Promise<AudioStickerMessageContent> => {
+	const content: AudioStickerContent = { ...input }
+	const quoted = content.quoted ?? content.reply
+
+	if (quoted !== null && quoted !== undefined) {
+		const inner = messageContent(quoted) ?? {}
+		if (isNil(content.sticker) && isNil(content.image) && isNil(content.video)) {
+			if (inner.stickerMessage) {
+				content.sticker = quoted
+			} else if (inner.imageMessage) {
+				content.image = quoted
+			} else if (inner.videoMessage) {
+				content.video = quoted
+			}
+		}
+
+		if (isNil(content.audio) && isNil(content.audioUrl) && (inner.audioMessage || inner.stickerMessage?.audioMessage)) {
+			content.audio = quoted
+		}
+	}
+
 	const kinds = (['sticker', 'image', 'video'] as const).filter(
 		kind => content?.[kind] !== null && content?.[kind] !== undefined
 	)
 	if (kinds.length !== 1) {
 		throw new Boom('sendStAudioMessage needs exactly one of { sticker, image, video }', { statusCode: 400 })
-	}
-
-	const audio = content.audio ?? content.audioUrl
-	if (audio === null || audio === undefined) {
-		throw new Boom('sendStAudioMessage needs { audio } or { audioUrl }', { statusCode: 400 })
 	}
 
 	const stickerOptions: Record<string, any> = { ...content.stickerOptions }
@@ -234,49 +381,112 @@ export const prepareAudioStickerMessage = async (
 	}
 
 	const kind = kinds[0]!
-	let visual: WAMediaUpload
+	const source = content[kind]!
+	let stickerMessage: proto.Message.IStickerMessage
 	let isAnimated = true
-	if (kind === 'video') {
-		visual = await videoToWebp(content[kind] as WAMediaUpload, options)
+	let derivedAudio: AudioStickerSource | Buffer | undefined = content.audio ?? content.audioUrl
+
+	if (kind === 'sticker') {
+		const existing = mediaField(source, 'stickerMessage') ?? directSticker(source)
+		if (existing) {
+			// ya subido: se reusa tal cual, sin re-descargar ni re-subir
+			stickerMessage = reuseSticker(existing)
+		} else {
+			stickerMessage = (
+				await prepareWAMessageMedia(
+					{
+						sticker: mediaInput(source as WAMediaUpload),
+						isAnimated,
+						...stickerOptions
+					},
+					options
+				)
+			).stickerMessage!
+		}
+	} else if (kind === 'video') {
+		let videoBuffer: Buffer | undefined
+		const existing = mediaField(source, 'videoMessage')
+		if (existing) {
+			videoBuffer = await downloadMessageMedia(existing, 'video', options)
+		}
+
+		const visual = await videoToWebp((videoBuffer ?? source) as WAMediaUpload, options)
 		stickerOptions.mimetype = 'image/webp'
 		stickerOptions.width = 512
 		stickerOptions.height = 512
-	} else if (kind === 'image') {
-		const converted = await imageToWebp(content[kind] as WAMediaUpload, options)
-		visual = converted.buffer
+		stickerMessage = (
+			await prepareWAMessageMedia(
+				{
+					sticker: visual,
+					isAnimated,
+					...stickerOptions
+				},
+				options
+			)
+		).stickerMessage!
+		if (isNil(derivedAudio)) {
+			derivedAudio = videoBuffer ?? source
+		}
+	} else {
+		const existing = mediaField(source, 'imageMessage')
+		const image = existing ? await downloadMessageMedia(existing, 'image', options) : source
+		const converted = await imageToWebp(image as WAMediaUpload, options)
 		isAnimated = converted.isAnimated
 		stickerOptions.mimetype = 'image/webp'
 		if (converted.isVideo) {
 			stickerOptions.width = 512
 			stickerOptions.height = 512
 		}
-	} else {
-		visual = mediaInput(content[kind] as WAMediaUpload)
+
+		stickerMessage = (
+			await prepareWAMessageMedia(
+				{
+					sticker: converted.buffer,
+					isAnimated,
+					...stickerOptions
+				},
+				options
+			)
+		).stickerMessage!
 	}
 
-	const preparedAudio = await prepareAudio(audio, audioOptions, options)
-	const [sticker, sound] = await Promise.all([
-		prepareWAMessageMedia(
-			{
-				sticker: visual,
-				isAnimated,
-				...stickerOptions
-			} as AnyMediaMessageContent,
-			options
-		),
-		prepareWAMessageMedia(
-			{
-				audio: preparedAudio.media,
-				...preparedAudio.audioOptions,
-				ptt: false
-			} as AnyMediaMessageContent,
-			options
-		)
-	])
-	sticker.stickerMessage!.stickerSentTs ??= Date.now()
-	// `StickerMessage.audioMessage` (campo 26) no existe en el WAProto de
-	// Baileys2027: el cast evita el error de tipos; en el cable hace falta el
-	// proto sync o el encoder del bot (PR #450).
-	;(sticker.stickerMessage as unknown as Record<string, unknown>).audioMessage = sound.audioMessage
-	return { audioStickerMessage: { message: sticker } }
+	stickerMessage.stickerSentTs ??= Date.now()
+
+	let audioMessage: proto.Message.IAudioMessage
+	if (isNil(derivedAudio)) {
+		const reused = reusableAudio(stickerMessage.audioMessage ?? undefined)
+		if (!reused) {
+			throw new Boom(
+				'sendStAudioMessage needs { audio }, { audioUrl }, a quoted audio, or a video to take the sound from',
+				{ statusCode: 400 }
+			)
+		}
+
+		audioMessage = reused
+	} else {
+		const reused = reusableAudio(quotedAudioOf(derivedAudio))
+		if (reused) {
+			// ya subido: se reusa tal cual, sin re-descargar ni re-subir
+			audioMessage = reused
+		} else {
+			const videoMessage = mediaField(derivedAudio, 'videoMessage')
+			const audio = videoMessage ? await downloadMessageMedia(videoMessage, 'video', options) : derivedAudio
+			const preparedAudio = await prepareAudio(audio as WAMediaUpload, audioOptions, options)
+			audioMessage = (
+				await prepareWAMessageMedia(
+					{
+						audio: preparedAudio.media,
+						...preparedAudio.audioOptions,
+						ptt: false
+					},
+					options
+				)
+			).audioMessage!
+		}
+	}
+
+	return buildAudioStickerMessage(stickerMessage, audioMessage, {
+		emojis: content.emojis,
+		messageSecret: content.messageSecret
+	})
 }
