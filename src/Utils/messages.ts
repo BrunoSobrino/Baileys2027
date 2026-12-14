@@ -1341,8 +1341,10 @@ export const generateWAMessageContent = async (
 					mediaType: mediaType,
 					renderLargerThumbnail: !!largeThumbnail,
 					showAdAttribution: false,
-					sourceUrl: url,
-					mediaUrl: url
+					// Sin mediaUrl: url es la página de la canción (HTML), no una
+					// imagen; con mediaType IMAGE el cliente normal descarta la
+					// tarjeta si mediaUrl no es media de verdad.
+					sourceUrl: url
 				})
 			}
 		}
@@ -1417,15 +1419,12 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-	// mediaUrl por defecto = sourceUrl, venga la tarjeta por el atajo o por
-	// contextInfo: sin mediaUrl el cliente normal puede no dibujar la tarjeta
-	{
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const reply = m[messageType]?.contextInfo?.externalAdReply
-		if (reply && !reply.mediaUrl && reply.sourceUrl) {
-			reply.mediaUrl = reply.sourceUrl
-		}
-	}
+	// NO derivar mediaUrl (ni thumbnailUrl) de sourceUrl, venga la tarjeta
+	// por el atajo superior o por contextInfo: sourceUrl es la página
+	// (HTML) y con mediaType IMAGE el WhatsApp normal espera una imagen
+	// en mediaUrl; al recibir HTML descarta la tarjeta (Business la
+	// dibujaba). La forma que se ve en normal lleva solo sourceUrl.
+	// mediaUrl solo va si el caller lo pasa explícitamente.
 
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {

@@ -323,6 +323,9 @@ describe('interactive shorthand: offer, raw single_select, externalAdReply', () 
 		expect(reply?.title).toBe('TheMystic-Bot-MD')
 		expect(reply?.mediaType).toBe(1)
 		expect(reply?.renderLargerThumbnail).toBe(true)
+		// regresión: nunca derivar mediaUrl/thumbnailUrl de sourceUrl
+		expect(reply?.mediaUrl).toBeUndefined()
+		expect(reply?.thumbnailUrl).toBeUndefined()
 		expect(Buffer.from(reply?.thumbnail as Uint8Array)).toEqual(thumbnail)
 	})
 
@@ -367,10 +370,14 @@ describe('externalAdReply vs link preview (WhatsApp normal oculta la tarjeta)', 
 		expect(content.extendedTextMessage?.matchedText).toBeFalsy()
 		const reply = content.extendedTextMessage?.contextInfo?.externalAdReply
 		expect(reply?.title).toBe('TheMystic-Bot-MD')
-		expect(reply?.mediaUrl).toBe('https://github.com/BrunoSobrino/TheMystic-Bot-MD')
+		// regresión: mediaUrl NO se deriva de sourceUrl (HTML con mediaType
+		// IMAGE hacía que WhatsApp normal descartara la tarjeta)
+		expect(reply?.mediaUrl).toBeUndefined()
+		expect(reply?.thumbnailUrl).toBeUndefined()
+		expect(reply?.sourceUrl).toBe('https://github.com/BrunoSobrino/TheMystic-Bot-MD')
 	})
 
-	it('also suppresses the preview and defaults mediaUrl for contextInfo form', async () => {
+	it('also suppresses the preview and does not derive mediaUrl for contextInfo form', async () => {
 		let urlInfoCalls = 0
 		const content = await generateWAMessageContent(
 			{
@@ -393,6 +400,24 @@ describe('externalAdReply vs link preview (WhatsApp normal oculta la tarjeta)', 
 			}
 		)
 		expect(urlInfoCalls).toBe(0)
-		expect(content.extendedTextMessage?.contextInfo?.externalAdReply?.mediaUrl).toBe('https://example.com')
+		expect(content.extendedTextMessage?.contextInfo?.externalAdReply?.mediaUrl).toBeUndefined()
+		expect(content.extendedTextMessage?.contextInfo?.externalAdReply?.sourceUrl).toBe('https://example.com')
+	})
+
+	it('keeps mediaUrl only when the caller passes it explicitly', async () => {
+		const content = await generateWAMessageContent(
+			{
+				text: 'Prueba',
+				linkPreview: null,
+				externalAdReply: {
+					title: 'Tarjeta',
+					mediaType: 1,
+					sourceUrl: 'https://example.com/pagina',
+					mediaUrl: 'https://example.com/imagen.jpg'
+				}
+			},
+			baseOptions
+		)
+		expect(content.extendedTextMessage?.contextInfo?.externalAdReply?.mediaUrl).toBe('https://example.com/imagen.jpg')
 	})
 })
