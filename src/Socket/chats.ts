@@ -1210,7 +1210,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			{ username: msg.key.remoteJidUsername, jids: [msg.key.remoteJid, msg.key.remoteJidAlt] }
 		]
 		for (const mapping of usernameMappings) {
-			const lid = mapping.jids.find(candidate => isLidUser(candidate) || isHostedLidUser(candidate))
+			const lid = mapping.jids.find(candidate => !!candidate && (isLidUser(candidate) || isHostedLidUser(candidate)))
 			if (lid && mapping.username) {
 				ev.emit('username-mapping.update', { lid, username: mapping.username })
 			}

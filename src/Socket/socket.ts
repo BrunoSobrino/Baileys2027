@@ -402,7 +402,8 @@ export const makeSocket = (config: SocketConfig) => {
 			.map(({ id, contact }) => ({
 				jid: id,
 				exists: true,
-				username: typeof contact === 'object' ? contact.username : undefined
+				username:
+					typeof contact === 'object' && contact !== null ? (contact as { username?: string }).username : undefined
 			}))
 		const mappings = found.flatMap(entry => {
 			const username = entry.username || (requestedUsernames.length === 1 ? requestedUsernames[0] : undefined)
