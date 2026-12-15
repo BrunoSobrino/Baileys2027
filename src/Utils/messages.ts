@@ -31,7 +31,7 @@ import type {
 	WATextMessage
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
-import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
+import { areJidsSameUser, isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
@@ -887,6 +887,76 @@ export const resolveInteractiveButton = (button: InteractiveButton) => {
 	}
 }
 
+/**
+ * Reduce una clave a la forma que viaja en el proto (`MessageKey`):
+ * solo `remoteJid`/`fromMe`/`id`/`participant`. Los campos locales de
+ * `WAMessageKey` (`participantAlt`, `remoteJidAlt`, `addressingMode`, …)
+ * no existen en el proto y se pierden al serializar, así que no deben
+ * dar la impresión de que viajan: la forma alterna PN/LID del autor
+ * tiene que resolverse a un único `participant` antes de enviar.
+ */
+export const toProtocolMessageKey = (key: WAMessageKey): proto.IMessageKey => ({
+	remoteJid: key.remoteJid,
+	fromMe: key.fromMe,
+	id: key.id,
+	participant: key.participant ? jidNormalizedUser(key.participant) : undefined
+})
+
+/**
+ * Participant canónico del propio autor en un grupo según su
+ * `addressing_mode`: en grupos `lid` el autor es el LID y en grupos
+ * `pn` es el PN. Sin LID conocido se cae al PN (comportamiento previo).
+ */
+export const ownGroupParticipant = (addressingMode: string | undefined, meId: string, meLid?: string) =>
+	jidNormalizedUser(addressingMode === 'lid' && meLid ? meLid : meId)
+
+/**
+ * Reescribe, en el sitio, el `participant` de un MESSAGE_EDIT/REVOKE
+ * propio para que use la forma canónica del grupo. Una clave guardada
+ * con el PN en un grupo `lid` (o al revés) no coincide con el autor
+ * que los receptores conocen y la edición/borrado se descarta en
+ * silencio. Los REVOKE de admin sobre mensajes ajenos (`fromMe` falso
+ * y participant de otra persona) no se tocan. También normaliza el
+ * `contextInfo.participant` de la cita cuando el citado es uno mismo.
+ * Devuelve el participant canónico aplicado, o `undefined` si no
+ * había nada propio que reescribir.
+ */
+export const applyGroupAddressingToOwnProtocolMessage = (
+	message: proto.IMessage,
+	{ addressingMode, meId, meLid }: { addressingMode?: string; meId: string; meLid?: string }
+): string | undefined => {
+	const protocol = normalizeMessageContent(message)?.protocolMessage
+	const type = protocol?.type
+	const isEditOrRevoke =
+		type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT || type === proto.Message.ProtocolMessage.Type.REVOKE
+	if (!protocol?.key || !isEditOrRevoke) {
+		return undefined
+	}
+
+	const canonical = ownGroupParticipant(addressingMode, meId, meLid)
+	const alternate = jidNormalizedUser(canonical === jidNormalizedUser(meId) && meLid ? meLid : meId)
+	const isOwn = (jid: string | null | undefined) =>
+		!!jid && (areJidsSameUser(jid, canonical) || areJidsSameUser(jid, alternate))
+
+	if (!protocol.key.fromMe && !isOwn(protocol.key.participant)) {
+		return undefined
+	}
+
+	protocol.key = { ...toProtocolMessageKey(protocol.key as WAMessageKey), participant: canonical }
+
+	const edited = protocol.editedMessage ? normalizeMessageContent(protocol.editedMessage) : undefined
+	const editedType = edited ? getContentType(edited) : undefined
+	const editedContent = editedType ? edited?.[editedType] : undefined
+	if (editedContent && typeof editedContent === 'object' && 'contextInfo' in editedContent) {
+		const contextInfo = editedContent.contextInfo as proto.IContextInfo | null | undefined
+		if (contextInfo && isOwn(contextInfo.participant)) {
+			contextInfo.participant = canonical
+		}
+	}
+
+	return canonical
+}
+
 export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
@@ -1108,7 +1178,7 @@ export const generateWAMessageContent = async (
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(message.react)
 	} else if (hasNonNullishProperty(message, 'delete')) {
 		m.protocolMessage = {
-			key: message.delete,
+			key: toProtocolMessageKey(message.delete),
 			type: WAProto.Message.ProtocolMessage.Type.REVOKE
 		}
 	} else if (hasNonNullishProperty(message, 'forward')) {
@@ -1383,17 +1453,6 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-	if (hasOptionalProperty(message, 'edit')) {
-		m = {
-			protocolMessage: {
-				key: message.edit,
-				editedMessage: m,
-				timestampMs: Date.now(),
-				type: WAProto.Message.ProtocolMessage.Type.MESSAGE_EDIT
-			}
-		}
-	}
-
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
 		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
 		const key = m[messageType]
@@ -1415,6 +1474,22 @@ export const generateWAMessageContent = async (
 				mediaType: 1,
 				...externalAdReply,
 				thumbnail: externalAdReply.thumbnail ?? jpegThumbnail
+			}
+		}
+	}
+
+	// La edición se envuelve al final, después de mentions/contextInfo/
+	// externalAdReply: ese contextInfo (la cita) pertenece al contenido
+	// editado y tiene que viajar dentro de `editedMessage`. Puesto sobre
+	// el `protocolMessage` se cae al serializar (no tiene contextInfo en
+	// el proto) y el mensaje editado perdía la cita.
+	if (hasOptionalProperty(message, 'edit') && !!message.edit) {
+		m = {
+			protocolMessage: {
+				key: toProtocolMessageKey(message.edit),
+				editedMessage: m,
+				timestampMs: Date.now(),
+				type: WAProto.Message.ProtocolMessage.Type.MESSAGE_EDIT
 			}
 		}
 	}
@@ -1477,8 +1552,19 @@ export const generateWAMessageFromContent = (
 			delete quotedContent.contextInfo
 		}
 
+		// En una edición la cita pertenece al contenido editado: el
+		// contextInfo va dentro de `editedMessage`, no sobre el
+		// `protocolMessage` (ahí el proto lo descarta al serializar).
+		const editedMessage = innerMessage.protocolMessage?.editedMessage
+			? normalizeMessageContent(innerMessage.protocolMessage.editedMessage)
+			: undefined
+		const targetMessage = editedMessage ?? innerMessage
+		const targetKey = (editedMessage ? getContentType(editedMessage) : key) as Exclude<
+			keyof proto.IMessage,
+			'conversation'
+		>
 		const contextInfo: proto.IContextInfo =
-			('contextInfo' in innerMessage[key]! && innerMessage[key]?.contextInfo) || {}
+			('contextInfo' in targetMessage[targetKey]! && targetMessage[targetKey]?.contextInfo) || {}
 		contextInfo.participant = jidNormalizedUser(participant!)
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
@@ -1495,9 +1581,9 @@ export const generateWAMessageFromContent = (
 			contextInfo.remoteJid = quotedChat
 		}
 
-		if (contextInfo && innerMessage[key]) {
+		if (contextInfo && targetMessage[targetKey] && typeof targetMessage[targetKey] === 'object') {
 			/* @ts-ignore */
-			innerMessage[key].contextInfo = contextInfo
+			targetMessage[targetKey].contextInfo = contextInfo
 		}
 	}
 
@@ -1521,19 +1607,40 @@ export const generateWAMessageFromContent = (
 
 	message = WAProto.Message.create(message)
 
+	// Forma real de la clave, igual que en un mensaje recibido
+	// (`decodeMessageNode`): en grupo/status el autor va DENTRO de
+	// `key.participant`, con la forma alterna PN/LID en
+	// `key.participantAlt`. El `participant` de fuera de la clave
+	// (`WebMessageInfo.participant`) se mantiene como espejo por
+	// compatibilidad con quien ya lo leía de ahí; ambos llevan el
+	// mismo valor. Guardar solo `msg.key` ya basta para editar o
+	// borrar después. La forma canónica según el `addressing_mode`
+	// del grupo la ajusta el relay al enviar (ver messages-send).
+	const isGroupOrStatus = isJidGroup(jid) || isJidStatusBroadcast(jid)
+	const participant = isGroupOrStatus ? jidNormalizedUser(userJid) : undefined
+	const participantAlt =
+		isGroupOrStatus && options.userLid && jidNormalizedUser(options.userLid) !== participant
+			? jidNormalizedUser(options.userLid)
+			: undefined
 	const messageJSON = {
 		key: {
 			remoteJid: jid,
 			fromMe: true,
-			id: options?.messageId || generateMessageIDV2()
+			id: options?.messageId || generateMessageIDV2(),
+			participant
 		},
 		message: message,
 		messageTimestamp: timestamp,
 		messageStubParameters: [],
-		participant: isJidGroup(jid) || isJidStatusBroadcast(jid) ? userJid : undefined, // TODO: Add support for LIDs
+		participant,
 		status: WAMessageStatus.PENDING
 	}
-	return WAProto.WebMessageInfo.fromObject(messageJSON) as WAMessage
+	const fullMessage = WAProto.WebMessageInfo.fromObject(messageJSON) as WAMessage
+	if (participantAlt) {
+		fullMessage.key.participantAlt = participantAlt
+	}
+
+	return fullMessage
 }
 
 export const generateWAMessage = async (jid: string, content: AnyMessageContent, options: MessageGenerationOptions) => {

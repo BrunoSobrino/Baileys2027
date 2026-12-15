@@ -14,6 +14,7 @@ import type {
 } from '../Types'
 import {
 	aggregateMessageKeysNotFromMe,
+	applyGroupAddressingToOwnProtocolMessage,
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
@@ -33,6 +34,7 @@ import {
 	getWAUploadToServer,
 	MessageRetryManager,
 	normalizeMessageContent,
+	ownGroupParticipant,
 	parseAndInjectE2ESessions,
 	unixTimestampSeconds
 } from '../Utils'
@@ -625,8 +627,12 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			additionalNodes,
 			useUserDevicesCache,
 			useCachedGroupMetadata,
-			statusJidList
-		}: MessageRelayOptions
+			statusJidList,
+			onGroupAddressingMode
+		}: MessageRelayOptions & {
+			/** interno: avisa el addressing_mode real del grupo para corregir la clave devuelta */
+			onGroupAddressingMode?: (addressingMode: string) => void
+		}
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
@@ -749,10 +755,22 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				devices.push(...additionalDevices)
 
 				if (isGroup) {
+					const addressingMode = groupData?.addressingMode || 'lid'
 					additionalAttributes = {
 						...additionalAttributes,
-						addressing_mode: groupData?.addressingMode || 'lid'
+						addressing_mode: addressingMode
 					}
+					// MESSAGE_EDIT/REVOKE propios: el participant de la clave
+					// tiene que ser el autor canónico del grupo (LID en grupos
+					// lid, PN en grupos pn). Una clave guardada con la otra
+					// forma no coincide con el autor que conocen los
+					// receptores y WhatsApp descarta la edición en silencio.
+					applyGroupAddressingToOwnProtocolMessage(message, {
+						addressingMode,
+						meId,
+						meLid
+					})
+					onGroupAddressingMode?.(addressingMode)
 				}
 
 				const patched = await patchMessageBeforeSending(message)
@@ -1357,6 +1375,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const fullMsg = await generateWAMessage(jid, content, {
 					logger,
 					userJid,
+					userLid: authState.creds.me?.lid,
 					getUrlInfo: text =>
 						getUrlInfo(text, {
 							thumbnailWidth: linkPreviewImageThumbnailWidth,
@@ -1423,7 +1442,18 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
 					additionalAttributes,
 					statusJidList: options.statusJidList,
-					additionalNodes
+					additionalNodes,
+					// La clave devuelta lleva el participant canónico del
+					// grupo (dentro de key y espejado fuera), con la otra
+					// forma en participantAlt, igual que un mensaje recibido.
+					onGroupAddressingMode: addressingMode => {
+						const canonical = ownGroupParticipant(addressingMode, userJid, authState.creds.me?.lid)
+						const alternate = canonical === jidNormalizedUser(userJid) ? authState.creds.me?.lid : userJid
+						fullMsg.key.participant = canonical
+						fullMsg.key.participantAlt = alternate ? jidNormalizedUser(alternate) : undefined
+						fullMsg.key.addressingMode = addressingMode
+						fullMsg.participant = canonical
+					}
 				})
 				if (config.emitOwnEvents) {
 					process.nextTick(async () => {

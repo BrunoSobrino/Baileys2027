@@ -17,6 +17,17 @@ export type WAMessage = proto.IWebMessageInfo & {
 export type WAMessageContent = proto.IMessage
 export type WAContactMessage = proto.Message.IContactMessage
 export type WAContactsArrayMessage = proto.Message.IContactsArrayMessage
+/**
+ * Clave de un mensaje. En grupo/status el autor va dentro de la clave
+ * (`participant`, forma canónica según el `addressing_mode` del grupo:
+ * LID en grupos `lid`, PN en grupos `pn`), igual en mensajes recibidos
+ * y en los devueltos por `sendMessage`; ahí el `participant` de fuera
+ * de la clave (`WebMessageInfo.participant`) es solo un espejo del
+ * mismo valor por compatibilidad. `participantAlt`/`remoteJidAlt`/
+ * `addressingMode` son campos locales: no existen en el proto
+ * `MessageKey` y no viajan al editar/borrar, donde solo va un único
+ * `participant` ya resuelto a la forma canónica.
+ */
 export type WAMessageKey = proto.IMessageKey & {
 	remoteJidAlt?: string
 	remoteJidUsername?: string
@@ -572,6 +583,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string
+	/** LID propio, si se conoce: queda como `key.participantAlt` en grupo/status */
+	userLid?: string
 }
 
 export type WAMediaUploadFunction = (
