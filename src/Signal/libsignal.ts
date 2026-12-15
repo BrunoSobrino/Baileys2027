@@ -21,6 +21,7 @@ import { SenderKeyName } from './Group/sender-key-name'
 import { SenderKeyRecord } from './Group/sender-key-record'
 import { GroupCipher, GroupSessionBuilder, SenderKeyDistributionMessage } from './Group'
 import { LIDMappingStore } from './lid-mapping'
+import { UsernameMappingStore } from './username-mapping'
 
 /** Extract identity key from PreKeyWhisperMessage for identity change detection */
 function extractIdentityFromPkmsg(ciphertext: Uint8Array): Uint8Array | undefined {
@@ -53,6 +54,7 @@ export function makeLibSignalRepository(
 	pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 ): SignalRepositoryWithLIDStore {
 	const lidMapping = new LIDMappingStore(auth.keys as SignalKeyStoreWithTransaction, logger, pnToLIDFunc)
+	const usernameMapping = new UsernameMappingStore(auth.keys as SignalKeyStoreWithTransaction, logger)
 	const storage = signalStorage(auth, lidMapping)
 
 	const parsedKeys = auth.keys as SignalKeyStoreWithTransaction
@@ -218,6 +220,7 @@ export function makeLibSignalRepository(
 
 		// Optimized direct access to LID mapping store
 		lidMapping,
+		usernameMapping,
 
 		async validateSession(jid: string) {
 			try {
@@ -257,6 +260,7 @@ export function makeLibSignalRepository(
 		close() {
 			migratedSessionCache.clear()
 			lidMapping.close()
+			usernameMapping.close()
 		},
 
 		async migrateSession(

@@ -1205,6 +1205,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const upsertMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
 		ev.emit('messages.upsert', { messages: [msg], type })
 
+		const usernameMappings = [
+			{ username: msg.key.participantUsername, jids: [msg.key.participant, msg.key.participantAlt] },
+			{ username: msg.key.remoteJidUsername, jids: [msg.key.remoteJid, msg.key.remoteJidAlt] }
+		]
+		for (const mapping of usernameMappings) {
+			const lid = mapping.jids.find(candidate => isLidUser(candidate) || isHostedLidUser(candidate))
+			if (lid && mapping.username) {
+				ev.emit('username-mapping.update', { lid, username: mapping.username })
+			}
+		}
+
 		if (!!msg.pushName) {
 			let jid = msg.key.fromMe ? authState.creds.me!.id : msg.key.participant || msg.key.remoteJid
 			jid = jidNormalizedUser(jid!)
@@ -1464,6 +1475,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 		} catch (error) {
 			logger.warn({ lid, pn, error }, 'Failed to store LID-PN mapping')
+		}
+	})
+
+	ev.on('username-mapping.update', async ({ lid, username }) => {
+		try {
+			if (username) {
+				await signalRepository.usernameMapping.storeUsernameMappings([{ lid, username }])
+			} else {
+				await signalRepository.usernameMapping.removeUsernameMappings([lid])
+			}
+		} catch (error) {
+			logger.warn({ err: error }, 'Failed to store username mapping')
 		}
 	})
 

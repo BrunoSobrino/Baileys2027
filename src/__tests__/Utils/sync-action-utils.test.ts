@@ -180,4 +180,17 @@ describe('processContactAction', () => {
 			expect(mapping.pn).toBe('9999999999@s.whatsapp.net')
 		})
 	})
+
+	describe('username mapping from contact sync', () => {
+		it('emits username-mapping.update with the LID', () => {
+			const results = processContactAction(
+				{ username: 'alice', lidJid: '123@lid', fullName: 'Alice' },
+				'628123@s.whatsapp.net'
+			)
+			expect(results.find(r => r.event === 'username-mapping.update')!.data).toEqual({
+				lid: '123@lid',
+				username: 'alice'
+			})
+		})
+	})
 })
