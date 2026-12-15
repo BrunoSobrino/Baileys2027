@@ -157,7 +157,6 @@ export class UsernameMappingStore {
 			}
 
 			this.mappingCache.set(key, lid)
-			this.mappingCache.set(normalizeLid(lid)!.lidKey, username)
 			results.push({ lid, username })
 		}
 
