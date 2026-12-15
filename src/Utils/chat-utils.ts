@@ -19,7 +19,14 @@ import {
 	LabelAssociationType,
 	type MessageLabelAssociation
 } from '../Types/LabelAssociation'
-import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, isJidGroup, jidNormalizedUser } from '../WABinary'
+import {
+	type BinaryNode,
+	getBinaryNodeChild,
+	getBinaryNodeChildren,
+	isJidGroup,
+	isLidUser,
+	jidNormalizedUser
+} from '../WABinary'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import type { ILogger } from './logger'
@@ -993,6 +1000,10 @@ export const processSyncAction = (
 			value: action.notificationActivitySettingAction.notificationActivitySetting
 		})
 	} else if (action?.lidContactAction) {
+		if (action.lidContactAction.username && id && isLidUser(id)) {
+			ev.emit('username-mapping.update', { lid: id, username: action.lidContactAction.username })
+		}
+
 		ev.emit('contacts.upsert', [
 			{
 				id: id!,

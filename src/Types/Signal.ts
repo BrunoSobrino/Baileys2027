@@ -1,5 +1,6 @@
 import { proto } from '../../WAProto/index.js'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
+import type { UsernameMappingStore } from '../Signal/username-mapping'
 
 type DecryptGroupSignalOpts = {
 	group: string
@@ -81,5 +82,6 @@ export type SignalRepository = {
 // Optimized repository with pre-loaded LID mapping store
 export interface SignalRepositoryWithLIDStore extends SignalRepository {
 	lidMapping: LIDMappingStore
+	usernameMapping: UsernameMappingStore
 	close?: () => void
 }

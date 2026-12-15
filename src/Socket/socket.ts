@@ -43,6 +43,8 @@ import {
 	makeNoiseHandler,
 	promiseTimeout,
 	signedKeyPair,
+	stripUsernamePrefix,
+	validateUsername,
 	xmppSignedPreKey
 } from '../Utils'
 import {
@@ -53,6 +55,7 @@ import {
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
+	isHostedLidUser,
 	isLidUser,
 	jidDecode,
 	jidEncode,
@@ -351,8 +354,132 @@ export const makeSocket = (config: SocketConfig) => {
 		const results = await executeUSyncQuery(usyncQuery)
 
 		if (results) {
-			return results.list.filter(a => !!a.contact).map(({ contact, id }) => ({ jid: id, exists: contact as boolean }))
+			return results.list
+				.filter(a => !!a.contact)
+				.map(({ contact, id }) => ({
+					jid: id,
+					exists: typeof contact === 'object' ? (contact as { type?: string }).type === 'in' : !!contact
+				}))
 		}
+	}
+
+	const onWhatsAppUsername = async (
+		...entries: Array<string | { username: string; pin?: string }>
+	): Promise<Array<{ jid: string; exists: boolean }>> => {
+		const usyncQuery = new USyncQuery().withContactProtocol()
+		const requestedUsernames: string[] = []
+		for (const entry of entries.slice(0, 100)) {
+			const raw = typeof entry === 'string' ? entry : entry?.username
+			const username = typeof raw === 'string' ? stripUsernamePrefix(raw).trim() : ''
+			if (!username || !validateUsername(username).isValid) {
+				continue
+			}
+
+			const user = new USyncUser().withUsername(username)
+			const pin = typeof entry === 'object' ? entry.pin : undefined
+			if (pin) {
+				user.withUsernameKey(pin)
+			}
+
+			usyncQuery.withUser(user)
+			requestedUsernames.push(username)
+		}
+
+		if (usyncQuery.users.length === 0) {
+			return []
+		}
+
+		const results = await executeUSyncQuery(usyncQuery)
+		if (!results) {
+			return []
+		}
+
+		const found = results.list
+			.filter(a => {
+				const contact = a.contact as { type?: string } | boolean | undefined
+				return !!a.id && !!contact && (typeof contact !== 'object' || contact.type !== 'out')
+			})
+			.map(({ id, contact }) => ({
+				jid: id,
+				exists: true,
+				username:
+					typeof contact === 'object' && contact !== null ? (contact as { username?: string }).username : undefined
+			}))
+		const mappings = found.flatMap(entry => {
+			const username = entry.username || (requestedUsernames.length === 1 ? requestedUsernames[0] : undefined)
+			return username && (isLidUser(entry.jid) || isHostedLidUser(entry.jid)) ? [{ lid: entry.jid, username }] : []
+		})
+		if (mappings.length > 0) {
+			try {
+				await signalRepository.usernameMapping.storeUsernameMappings(mappings)
+			} catch (error) {
+				logger?.warn({ err: error }, 'failed to store username mapping')
+			}
+		}
+
+		return found.map(({ jid, exists }) => ({ jid, exists }))
+	}
+
+	const getUsernames = async (...jids: string[]): Promise<Array<{ jid: string; username: string }>> => {
+		const usyncQuery = new USyncQuery().withUsernameProtocol()
+		for (const jid of jids.slice(0, 100)) {
+			if (isLidUser(jid) || isHostedLidUser(jid)) {
+				usyncQuery.withUser(new USyncUser().withId(jid))
+			}
+		}
+
+		if (usyncQuery.users.length === 0) {
+			return []
+		}
+
+		const results = await executeUSyncQuery(usyncQuery)
+		if (!results) {
+			return []
+		}
+
+		const found = results.list
+			.filter(a => typeof a.username === 'string' && a.username.length > 0)
+			.map(({ username, id }) => ({ jid: id, username: username as string }))
+		if (found.length > 0) {
+			try {
+				await signalRepository.usernameMapping.storeUsernameMappings(
+					found.map(({ jid, username }) => ({ lid: jid, username }))
+				)
+			} catch (error) {
+				logger?.warn({ err: error }, 'failed to store username mapping')
+			}
+		}
+
+		return found
+	}
+
+	const getLIDForUsername = async (username: string): Promise<string | null> => {
+		const value = typeof username === 'string' ? stripUsernamePrefix(username).trim() : ''
+		if (!value || !validateUsername(value).isValid) {
+			return null
+		}
+
+		const cached = await signalRepository.usernameMapping.getLIDForUsername(value)
+		if (cached) {
+			return cached
+		}
+
+		const results = await onWhatsAppUsername(value)
+		return results[0]?.jid || null
+	}
+
+	const getUsernameForLID = async (lid: string): Promise<string | null> => {
+		if (typeof lid !== 'string' || (!isLidUser(lid) && !isHostedLidUser(lid))) {
+			return null
+		}
+
+		const cached = await signalRepository.usernameMapping.getUsernameForLID(lid)
+		if (cached) {
+			return cached
+		}
+
+		const results = await getUsernames(lid)
+		return results[0]?.username || null
 	}
 
 	const pnFromLIDUSync = async (jids: string[]): Promise<LIDMapping[] | undefined> => {
@@ -1212,6 +1339,10 @@ export const makeSocket = (config: SocketConfig) => {
 		sendWAMBuffer,
 		executeUSyncQuery,
 		onWhatsApp,
+		onWhatsAppUsername,
+		getUsernames,
+		getLIDForUsername,
+		getUsernameForLID,
 		fetchAccountReachoutTimelock,
 		fetchNewChatMessageCap
 	}

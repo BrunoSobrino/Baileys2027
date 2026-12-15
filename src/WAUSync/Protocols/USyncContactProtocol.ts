@@ -47,10 +47,13 @@ export class USyncContactProtocol implements USyncQueryProtocol {
 		}
 	}
 
-	parser(node: BinaryNode): boolean {
+	parser(node: BinaryNode): { type: string; username?: string } | false {
 		if (node.tag === 'contact') {
 			assertNodeErrorFree(node)
-			return node?.attrs?.type === 'in'
+			return {
+				type: node.attrs?.type || 'out',
+				...(node.attrs?.username ? { username: node.attrs.username } : {})
+			}
 		}
 
 		return false

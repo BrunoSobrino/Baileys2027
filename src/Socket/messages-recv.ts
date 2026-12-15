@@ -48,6 +48,7 @@ import {
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
+	parseUsernameNotification,
 	RetryReason,
 	SERVER_ERROR_CODES,
 	toNumber,
@@ -276,6 +277,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleMessageCappingNotification(data)
 					break
 
+				case 'UsernameSetNotification':
+				case 'UsernameDeleteNotification':
+				case 'UsernameUpdateNotification':
+				case 'AccountSyncUsernameNotification':
+					handleUsernameNotification(opName, data)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -305,6 +313,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await handleLegacyMexNewsletterNotification(node)
+	}
+
+	const handleUsernameNotification = (operation: string, data: MexGqlData) => {
+		const notification = parseUsernameNotification(operation, data)
+		if (!notification?.id) {
+			return
+		}
+
+		const lid = jidNormalizedUser(notification.id)
+		if (notification.username || notification.hasInfo) {
+			ev.emit('username-mapping.update', { lid, username: notification.username })
+			ev.emit('contacts.update', [{ id: lid, username: notification.username || undefined }])
+			ev.emit('username.update', { lid, username: notification.username })
+		}
 	}
 
 	const handleReachoutTimelockNotification = (data: MexGqlData) => {
