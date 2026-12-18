@@ -227,17 +227,28 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const pushname = stanza?.attrs?.notify
 
+	const peerRecipientUsername = stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+
 	const key: WAMessageKey = {
 		remoteJid: chatId,
 		remoteJidAlt: !isJidGroup(chatId) ? addressingContext.senderAlt : undefined,
-		remoteJidUsername: !isJidGroup(chatId)
-			? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-			: undefined,
+		// En 1:1 entrante el username del remitente viene en attrs.username;
+		// en saliente (fromMe) el del destinatario en peer_recipient/recipient.
+		// Grupo y broadcast no llevan username remoto: va en el participante.
+		remoteJidUsername:
+			!isJidGroup(chatId) && !isJidBroadcast(chatId)
+				? fromMe
+					? peerRecipientUsername
+					: stanza.attrs.username || peerRecipientUsername
+				: undefined,
 		fromMe,
 		id: msgId,
 		participant,
 		participantAlt: isJidGroup(chatId) ? addressingContext.senderAlt : undefined,
-		participantUsername: stanza.attrs.participant ? stanza.attrs.participant_username : undefined,
+		participantUsername: stanza.attrs.participant
+			? stanza.attrs.participant_username ||
+				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
+			: undefined,
 		addressingMode: addressingContext.addressingMode,
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}

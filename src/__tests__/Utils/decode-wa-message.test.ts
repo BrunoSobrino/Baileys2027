@@ -83,6 +83,69 @@ describe('decodeMessageNode', () => {
 			expect(result.author).toBe(PEER_ID)
 		})
 
+		it('keeps the sender username from attrs.username on incoming 1:1', () => {
+			const stanza = message({ id: 'MSG_U1', from: PEER_ID, username: 'alice' })
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJidUsername).toBe('alice')
+		})
+
+		it('keeps the recipient username on outgoing 1:1, ignoring attrs.username', () => {
+			const stanza = message({
+				id: 'MSG_U2',
+				from: ME_ID,
+				recipient: PEER_ID,
+				username: 'mine',
+				peer_recipient_username: 'alice'
+			})
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJidUsername).toBe('alice')
+		})
+
+		it('keeps status participant username and omits broadcast remote username', () => {
+			const stanza = message({
+				id: 'MSG_U3',
+				from: 'status@broadcast',
+				participant: PEER_ID,
+				username: 'alice',
+				peer_recipient_username: 'ignored-peer'
+			})
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+			expect(result.fullMessage.key.participantUsername).toBe('alice')
+		})
+
+		it('omits remote username in group and keeps participant_username', () => {
+			const stanza = message({
+				id: 'MSG_U4',
+				from: GROUP_ID,
+				participant: PEER_ID,
+				username: 'ignored',
+				participant_username: 'alice',
+				peer_recipient_username: 'ignored-peer'
+			})
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+			expect(result.fullMessage.key.participantUsername).toBe('alice')
+		})
+
+		it('omits remote username in broadcast lists', () => {
+			const stanza = message({
+				id: 'MSG_U5',
+				from: '1234567890@broadcast',
+				participant: PEER_ID,
+				username: 'alice',
+				peer_recipient_username: 'ignored-peer'
+			})
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+			expect(result.fullMessage.key.participantUsername).toBeUndefined()
+		})
+
 		it('decodes a <status> stanza as a status@broadcast message from its participant', () => {
 			const stanza: BinaryNode = {
 				tag: 'status',
