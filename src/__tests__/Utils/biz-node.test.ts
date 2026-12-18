@@ -87,7 +87,6 @@ describe('getBizBinaryNode', () => {
 		expect(getNativeFlowNameByButtonName('toString')).toBeUndefined()
 	})
 
-
 	it('returns the minimal node for a carousel message', () => {
 		const node = getBizBinaryNode({
 			interactiveMessage: {
