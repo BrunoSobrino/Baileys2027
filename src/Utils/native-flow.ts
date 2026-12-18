@@ -148,12 +148,13 @@ export const accountAuthenticationResponse = ({
 	}
 }
 
-// Object.hasOwn equivalente (lib ES2020 no tipa Object.hasOwn):
-// 'constructor'/'toString' no se cuelan como flujo por el prototipo.
+// Object.hasOwn con cast: la lib ES2020 del tsconfig no lo tipa, pero el
+// runtime (Node >= 16.9) lo trae. 'constructor'/'toString' no se cuelan
+// como flujo por el prototipo.
+const hasOwn = (Object as unknown as { hasOwn: (obj: object, key: PropertyKey) => boolean }).hasOwn
+
 export const getNativeFlowNameByButtonName = (name: string | undefined | null): string | undefined =>
-	name != null && Object.prototype.hasOwnProperty.call(BUTTON_NAME_TO_FLOW, name)
-		? (BUTTON_NAME_TO_FLOW as Record<string, string>)[name]
-		: undefined
+	name != null && hasOwn(BUTTON_NAME_TO_FLOW, name) ? (BUTTON_NAME_TO_FLOW as Record<string, string>)[name] : undefined
 
 /**
  * Nombre `native_flow` del nodo biz: el flujo del primer botón válido
