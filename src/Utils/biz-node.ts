@@ -2,7 +2,6 @@ import { randomBytes } from 'crypto'
 import { proto } from '../../WAProto/index.js'
 import type { BinaryNode, BinaryNodeAttributes } from '../WABinary'
 import { normalizeMessageContent } from './messages'
-import { getNativeFlowNameForButtons } from './native-flow'
 
 const FLOWS_MAP: Record<string, boolean> = {
 	mpm: true,
@@ -77,9 +76,9 @@ export const getBizBinaryNode = (message: proto.IMessage): BinaryNode | undefine
 		normalized?.buttonsMessage ||
 		normalized?.templateMessage
 	) {
-		// El nombre sigue al primer botón válido (cta_copy -> cta_copy);
-		// carrusel/botones clásicos/plantilla y mezclas inválidas van 'mixed'.
-		const flowName = flowMsg ? getNativeFlowNameForButtons(flowMsg.buttons) : 'mixed'
+		// El nombre debe seguir 'mixed' en el nodo mínimo v9: anunciar el
+		// flujo del primer botón (cta_copy/quick_reply, PR #28) hizo que
+		// WhatsApp ocultara el mensaje en privado y grupo (.link incluido).
 		return {
 			tag: 'biz',
 			attrs: {},
@@ -87,7 +86,7 @@ export const getBizBinaryNode = (message: proto.IMessage): BinaryNode | undefine
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { v: '9', name: flowName } }]
+					content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
 				}
 			]
 		}
