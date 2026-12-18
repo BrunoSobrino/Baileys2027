@@ -148,8 +148,10 @@ export const accountAuthenticationResponse = ({
 	}
 }
 
+// Object.hasOwn equivalente (lib ES2020 no tipa Object.hasOwn):
+// 'constructor'/'toString' no se cuelan como flujo por el prototipo.
 export const getNativeFlowNameByButtonName = (name: string | undefined | null): string | undefined =>
-	name != null && Object.hasOwn(BUTTON_NAME_TO_FLOW, name)
+	name != null && Object.prototype.hasOwnProperty.call(BUTTON_NAME_TO_FLOW, name)
 		? (BUTTON_NAME_TO_FLOW as Record<string, string>)[name]
 		: undefined
 
@@ -174,7 +176,8 @@ export const getNativeFlowNameForButtons = (
 		buttons.length > limit ||
 		buttons.slice(1).some(button => {
 			const mapped = getNativeFlowNameByButtonName(button?.name)
-			const nameAllowed = mapped == null || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
+			const nameAllowed =
+				mapped == null || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
 			return !nameAllowed || (button?.name === 'quick_reply') !== firstIsQuickReply
 		})
 
