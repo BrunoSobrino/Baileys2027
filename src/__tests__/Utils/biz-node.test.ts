@@ -1,4 +1,17 @@
 import { getBizBinaryNode, getNativeFlowBizNode } from '../../Utils/biz-node'
+import { getNativeFlowNameByButtonName, getNativeFlowNameForButtons } from '../../Utils/native-flow'
+
+const minimalNodeNamed = (name: string) => ({
+	tag: 'biz',
+	attrs: {},
+	content: [
+		{
+			tag: 'interactive',
+			attrs: { type: 'native_flow', v: '1' },
+			content: [{ tag: 'native_flow', attrs: { v: '9', name } }]
+		}
+	]
+})
 
 // Forma mínima verificada en vivo (2026-12-11): los botones se muestran y
 // WhatsApp no pone la nota de empresa administrada por Meta.
@@ -39,7 +52,59 @@ describe('getBizBinaryNode', () => {
 			}
 		})
 
+		expect(node).toEqual(minimalNodeNamed('quick_reply'))
+	})
+
+	it('names the flow of the first valid button (cta_copy)', () => {
+		const node = getBizBinaryNode({
+			interactiveMessage: {
+				nativeFlowMessage: {
+					buttons: [{ name: 'cta_copy', buttonParamsJson: '{"display_text":"Copiar","copy_code":"SAVE10"}' }]
+				}
+			}
+		})
+
+		expect(node).toEqual(minimalNodeNamed('cta_copy'))
+	})
+
+	it('names single_select instead of mixed', () => {
+		const node = getBizBinaryNode({
+			interactiveMessage: {
+				nativeFlowMessage: {
+					buttons: [{ name: 'single_select', buttonParamsJson: '{"title":"Menu","sections":[]}' }]
+				}
+			}
+		})
+
+		expect(node).toEqual(minimalNodeNamed('single_select'))
+	})
+
+	it('falls back to mixed when quick_reply is mixed with other buttons', () => {
+		const node = getBizBinaryNode({
+			interactiveMessage: {
+				nativeFlowMessage: {
+					buttons: [
+						{ name: 'cta_url', buttonParamsJson: '{}' },
+						{ name: 'quick_reply', buttonParamsJson: '{}' }
+					]
+				}
+			}
+		})
+
 		expect(node).toEqual(minimalMixedNode)
+	})
+
+	it('falls back to mixed for unknown or prototype-property button names', () => {
+		expect(getNativeFlowNameByButtonName('constructor')).toBeUndefined()
+		expect(getNativeFlowNameByButtonName('toString')).toBeUndefined()
+		expect(getNativeFlowNameForButtons([{ name: 'constructor' }])).toBe('mixed')
+		expect(getNativeFlowNameForButtons([])).toBe('mixed')
+		expect(getNativeFlowNameForButtons(undefined)).toBe('mixed')
+	})
+
+	it('falls back to mixed when the grouping limit is exceeded', () => {
+		const buttons = Array.from({ length: 4 }, () => ({ name: 'cta_url' }))
+		expect(getNativeFlowNameForButtons(buttons)).toBe('mixed')
 	})
 
 	it('returns the minimal node for a carousel message', () => {
