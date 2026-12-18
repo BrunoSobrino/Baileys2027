@@ -322,10 +322,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const lid = jidNormalizedUser(notification.id)
+		if (shouldIgnoreJid(lid)) {
+			return
+		}
+
 		if (notification.username || notification.hasInfo) {
-			ev.emit('username-mapping.update', { lid, username: notification.username })
-			ev.emit('contacts.update', [{ id: lid, username: notification.username || undefined }])
-			ev.emit('username.update', { lid, username: notification.username })
+			// undefined, nunca null: un username borrado no debe persistirse
+			// como null en el store username<->LID ni en contactos.
+			const username = notification.username || undefined
+			ev.emit('username-mapping.update', { lid, username })
+			ev.emit('contacts.update', [{ id: lid, username }])
+			ev.emit('username.update', { lid, username })
 		}
 	}
 
