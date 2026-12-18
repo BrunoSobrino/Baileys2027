@@ -154,7 +154,9 @@ export const accountAuthenticationResponse = ({
 const hasOwn = (Object as unknown as { hasOwn: (obj: object, key: PropertyKey) => boolean }).hasOwn
 
 export const getNativeFlowNameByButtonName = (name: string | undefined | null): string | undefined =>
-	name != null && hasOwn(BUTTON_NAME_TO_FLOW, name) ? (BUTTON_NAME_TO_FLOW as Record<string, string>)[name] : undefined
+	typeof name === 'string' && hasOwn(BUTTON_NAME_TO_FLOW, name)
+		? (BUTTON_NAME_TO_FLOW as Record<string, string>)[name]
+		: undefined
 
 /**
  * Nombre `native_flow` del nodo biz: el flujo del primer botón válido
@@ -177,7 +179,8 @@ export const getNativeFlowNameForButtons = (
 		buttons.length > limit ||
 		buttons.slice(1).some(button => {
 			const mapped = getNativeFlowNameByButtonName(button?.name)
-			const nameAllowed = mapped == null || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
+			const nameAllowed =
+				mapped === undefined || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
 			return !nameAllowed || (button?.name === 'quick_reply') !== firstIsQuickReply
 		})
 
