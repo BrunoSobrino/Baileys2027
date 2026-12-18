@@ -148,8 +148,48 @@ export const accountAuthenticationResponse = ({
 	}
 }
 
-export const getNativeFlowNameByButtonName = (name: string): string | undefined =>
-	(BUTTON_NAME_TO_FLOW as Record<string, string>)[name]
+// Object.hasOwn con cast: la lib ES2020 del tsconfig no lo tipa, pero el
+// runtime (Node >= 16.9) lo trae. 'constructor'/'toString' no se cuelan
+// como flujo por el prototipo.
+const hasOwn = (Object as unknown as { hasOwn: (obj: object, key: PropertyKey) => boolean }).hasOwn
+
+export const getNativeFlowNameByButtonName = (name: string | undefined | null): string | undefined =>
+	typeof name === 'string' && hasOwn(BUTTON_NAME_TO_FLOW, name)
+		? (BUTTON_NAME_TO_FLOW as Record<string, string>)[name]
+		: undefined
+
+/**
+ * Nombre `native_flow` del nodo biz: el flujo del primer botón válido
+ * (p. ej. `cta_copy` se anuncia como `cta_copy`, no como `mixed`).
+ * `mixed` solo cuando no hay botones, el primer botón es desconocido, se
+ * supera el límite de agrupación, se mezcla quick_reply con otros tipos o
+ * un botón posterior mapea a un flujo que Web no renderiza.
+ */
+export const getNativeFlowNameForButtons = (
+	buttons: readonly { name?: string | null }[] | undefined | null
+): string => {
+	if (!buttons?.length) {
+		return 'mixed'
+	}
+
+	const first = buttons[0]
+	const firstIsQuickReply = first?.name === 'quick_reply'
+	const limit = firstIsQuickReply ? NATIVE_FLOW_BUTTON_LIMIT.quickReply : NATIVE_FLOW_BUTTON_LIMIT.other
+	const breaksGrouping =
+		buttons.length > limit ||
+		buttons.slice(1).some(button => {
+			const mapped = getNativeFlowNameByButtonName(button?.name)
+			const nameAllowed =
+				mapped === undefined || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
+			return !nameAllowed || (button?.name === 'quick_reply') !== firstIsQuickReply
+		})
+
+	if (breaksGrouping) {
+		return 'mixed'
+	}
+
+	return getNativeFlowNameByButtonName(first?.name) ?? 'mixed'
+}
 
 export const isWebSupportedButtonName = (name: string): boolean => {
 	const flow = getNativeFlowNameByButtonName(name)
