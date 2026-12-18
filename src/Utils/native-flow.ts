@@ -176,8 +176,7 @@ export const getNativeFlowNameForButtons = (
 		buttons.length > limit ||
 		buttons.slice(1).some(button => {
 			const mapped = getNativeFlowNameByButtonName(button?.name)
-			const nameAllowed =
-				mapped == null || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
+			const nameAllowed = mapped == null || (WEB_SUPPORTED_INTERACTIVE_FLOWS as readonly string[]).includes(mapped)
 			return !nameAllowed || (button?.name === 'quick_reply') !== firstIsQuickReply
 		})
 
