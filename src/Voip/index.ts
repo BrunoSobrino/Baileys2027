@@ -24,6 +24,7 @@
 
 import { createHmac, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { jidDecode } from '../WABinary/jid-utils.js'
 import { AudioFeeder } from './audio-feeder.js'
 import { RelayRtcTransport } from './relay-transport.js'
 import { SignalingBridge } from './signaling.js'
@@ -32,7 +33,6 @@ import { CallState } from './types.js'
 import { VIDEO_FORMAT_I420, VideoFeeder } from './video-feeder.js'
 import type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
 import { WasmEngine } from './wasm-engine.js'
-import { jidDecode, jidEncode } from '../WABinary/jid-utils.js'
 
 export { CallState }
 export type { CallStateValue }
@@ -94,7 +94,8 @@ export const buildGroupCallParticipantArrays = (
 		}
 
 		const decoded = jidDecode(member.lid)
-		return decoded ? jidEncode(decoded.user, decoded.server, 0) : member.lid
+		// jidEncode omite el dispositivo 0; el motor espera el sufijo explícito.
+		return decoded ? `${decoded.user}:0@${decoded.server}` : member.lid
 	})
 })
 
@@ -708,6 +709,7 @@ export class VoipClient {
 			// llamada cuando su participante no traía phoneNumber.
 			selfLid = toBareJid((await this._signaling.resolveLid(selfPn).catch(() => undefined)) ?? '')
 		}
+
 		const isSelf = (member: GroupCallMember): boolean =>
 			[member.id, member.pn, member.lid].some(jid => jid && (jid === selfPn || jid === selfLid))
 		const members: GroupCallMember[] = (metadata?.participants ?? [])
