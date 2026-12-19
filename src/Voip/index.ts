@@ -32,6 +32,7 @@ import { CallState } from './types.js'
 import { VIDEO_FORMAT_I420, VideoFeeder } from './video-feeder.js'
 import type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
 import { WasmEngine } from './wasm-engine.js'
+import { jidDecode, jidEncode } from '../WABinary/jid-utils.js'
 
 export { CallState }
 export type { CallStateValue }
@@ -66,6 +67,36 @@ const toBareJid = (jid?: string | null): string | undefined => {
 	const user = value.slice(0, at).split(':')[0]
 	return `${user}@${value.slice(at + 1)}`
 }
+
+/** Miembro de grupo ya resuelto para `callGroup`: LID obligatorio, PN opcional. */
+export interface GroupCallResolvedMember {
+	pn?: string
+	lid: string
+	devices?: string[]
+}
+
+/**
+ * Construye los tres arreglos paralelos que recibe `startVoipGroupCall`.
+ * Deben ir alineados por índice: un miembro sin PN resuelto deja '' en su
+ * posición en vez de acortar `pnUserJids`, y el CSV de dispositivos siempre
+ * existe (fallback al dispositivo 0 del LID). Arreglos desalineados hacían
+ * que el motor rechazara la llamada de grupo con status -1.
+ */
+export const buildGroupCallParticipantArrays = (
+	members: GroupCallResolvedMember[]
+): { pnUserJids: string[]; lidUserJids: string[]; deviceJidsCsv: string[] } => ({
+	pnUserJids: members.map(member => member.pn ?? ''),
+	lidUserJids: members.map(member => member.lid),
+	deviceJidsCsv: members.map(member => {
+		const devices = (member.devices ?? []).filter(Boolean)
+		if (devices.length) {
+			return devices.join(',')
+		}
+
+		const decoded = jidDecode(member.lid)
+		return decoded ? jidEncode(decoded.user, decoded.server, 0) : member.lid
+	})
+})
 
 const computeHkdf = (key: Uint8Array, salt: Uint8Array, info: Uint8Array, length: number): Uint8Array => {
 	const effectiveSalt = salt && salt.length > 0 ? Buffer.from(salt) : Buffer.alloc(SHA256_LEN, 0)
@@ -671,7 +702,12 @@ export class VoipClient {
 		this._cleanupActiveCall('replaced')
 		const metadata = opts.metadata ?? (await this._sock.groupMetadata(groupJid))
 		const selfPn = toBareJid(this._sock.authState?.creds?.me?.id ?? this._sock.user?.id ?? '')
-		const selfLid = toBareJid(this._sock.authState?.creds?.me?.lid ?? '')
+		let selfLid = toBareJid(this._sock.authState?.creds?.me?.lid ?? this._sock.user?.lid ?? '')
+		if (!selfLid && selfPn) {
+			// Sin LID propio en creds, el bot se incluía a sí mismo en la
+			// llamada cuando su participante no traía phoneNumber.
+			selfLid = toBareJid((await this._signaling.resolveLid(selfPn).catch(() => undefined)) ?? '')
+		}
 		const isSelf = (member: GroupCallMember): boolean =>
 			[member.id, member.pn, member.lid].some(jid => jid && (jid === selfPn || jid === selfLid))
 		const members: GroupCallMember[] = (metadata?.participants ?? [])
@@ -703,9 +739,7 @@ export class VoipClient {
 			throw new Error(`no one to call in ${groupJid}`)
 		}
 
-		const pnUserJids: string[] = []
-		const lidUserJids: string[] = []
-		const deviceJidsCsv: string[] = []
+		const resolved: GroupCallResolvedMember[] = []
 		const seenMembers = new Set<string>()
 		for (const member of wanted) {
 			let lid = member.lid
@@ -720,32 +754,29 @@ export class VoipClient {
 				} catch {}
 			}
 
-			const memberKey = lid || pn
-			if (!memberKey || seenMembers.has(memberKey)) {
+			// Solo entran miembros con LID resuelto: el motor direcciona la
+			// llamada de grupo por LID y un miembro solo-PN desalineaba los
+			// arreglos paralelos (status -1).
+			if (!lid || seenMembers.has(lid) || lid === selfLid || (pn && pn === selfPn)) {
 				continue
 			}
 
-			seenMembers.add(memberKey)
-			if (pn) {
-				pnUserJids.push(pn)
+			seenMembers.add(lid)
+			let devices: string[] = []
+			try {
+				devices = await this._signaling.discoverPeerDevices(lid)
+			} catch (err: any) {
+				this._log('[RTC GROUP DISCOVER DEVICES ERROR]', err?.message || err)
 			}
 
-			if (lid) {
-				lidUserJids.push(lid)
-				let devices: string[] = []
-				try {
-					devices = await this._signaling.discoverPeerDevices(lid)
-				} catch (err: any) {
-					this._log('[RTC GROUP DISCOVER DEVICES ERROR]', member.id, err?.message || err)
-				}
-
-				deviceJidsCsv.push((devices.length ? devices : [lid]).join(','))
-			}
+			resolved.push({ pn: pn || undefined, lid, devices })
 		}
 
-		if (!lidUserJids.length) {
+		if (!resolved.length) {
 			throw new Error(`could not resolve a LID for anyone in ${groupJid}`)
 		}
+
+		const { pnUserJids, lidUserJids, deviceJidsCsv } = buildGroupCallParticipantArrays(resolved)
 
 		const flatDevices = deviceJidsCsv.join(',').split(',').filter(Boolean)
 		try {
@@ -772,13 +803,13 @@ export class VoipClient {
 				this._activeCall = null
 			}
 		})
-		this._log('[RTC START GROUP CALL PARAMS]', {
-			groupJid,
-			callId,
-			pnUserJids,
-			lidUserJids,
-			deviceJidsCsv
-		})
+		const participantCounts = {
+			members: resolved.length,
+			withPn: pnUserJids.filter(Boolean).length,
+			withLid: lidUserJids.filter(Boolean).length,
+			devices: deviceJidsCsv.join(',').split(',').filter(Boolean).length
+		}
+		this._log('[RTC START GROUP CALL PARAMS]', { callId, ...participantCounts })
 		try {
 			const startResult = this._engine.startGroupCall({
 				pnUserJids,
@@ -791,7 +822,11 @@ export class VoipClient {
 			})
 			this._log('[RTC START GROUP CALL RESULT]', startResult)
 			if (startResult !== 0) {
-				throw new Error(`startGroupCall failed with status ${startResult}`)
+				throw new Error(
+					`startGroupCall failed with status ${startResult} ` +
+						`(members=${participantCounts.members} pn=${participantCounts.withPn} ` +
+						`lid=${participantCounts.withLid} devices=${participantCounts.devices})`
+				)
 			}
 		} catch (err) {
 			if (this._activeCall === call) {
