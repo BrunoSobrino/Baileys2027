@@ -144,6 +144,69 @@ export const toVoipCallDeviceJid = (jid: string, jidDecode: JidDecodeFn): string
 	return `${decoded.user}:${decoded.device}@${server}`
 }
 
+const hasConcreteDevice = (jid: string, jidDecode: JidDecodeFn): boolean => {
+	const decoded = jidDecode(jid)
+	return !!decoded?.user && decoded.device !== null && decoded.device !== undefined
+}
+
+/**
+ * Peer efectivo de un stanza saliente del motor. Si el WASM ya trae un
+ * dispositivo concreto (p. ej. `terminate` al dispositivo que no aceptó
+ * y `transport` al que aceptó), se respeta tal cual: sustituirlo por el
+ * peer mapeado colapsaba ambas rutas y el terminate golpeaba la llamada
+ * aceptada. Solo sin dispositivo se usa el mapeo conocido de la llamada.
+ */
+export const resolveVoipOutboundPeerJid = (
+	wasmPeerJid: string,
+	mappedPeerJid: string | undefined,
+	jidDecode: JidDecodeFn
+): string => {
+	const peerJid = String(wasmPeerJid ?? '').trim()
+	if (!peerJid) {
+		return mappedPeerJid ?? peerJid
+	}
+
+	if (hasConcreteDevice(peerJid, jidDecode)) {
+		return peerJid
+	}
+
+	return mappedPeerJid ?? peerJid
+}
+
+/**
+ * Destino XMPP de un stanza saliente. Fuera del offer también va con
+ * dispositivo: pelarlo mandaba terminate/transport al usuario pelón y
+ * el servidor no distinguía qué dispositivo debía recibir cada uno.
+ * Rutas `@call`/`@g.us` no llevan sufijo (lo resuelve el helper).
+ */
+export const resolveVoipOutboundRoute = (effectivePeerJid: string, jidDecode: JidDecodeFn): string =>
+	toVoipCallDeviceJid(effectivePeerJid, jidDecode)
+
+// Orden de hijos que el servidor exige en el offer de llamada; fuera de
+// este orden responde ack 439. El puente muta el offer del WASM
+// (reemplaza `enc`, añade `device-identity`) y puede desordenarlo.
+const OFFER_CHILD_ORDER: Record<string, number> = {
+	privacy: 0,
+	audio: 1,
+	net: 2,
+	capability: 3,
+	destination: 4,
+	enc: 4,
+	encopt: 5,
+	'device-identity': 6
+}
+
+/** Reordena los hijos del offer al orden exigido, sin tocar contenido. */
+export const orderVoipOfferChildren = <T extends { tag: string }>(children: T[]): T[] =>
+	children
+		.map((child, index) => ({ child, index }))
+		.sort((a, b) => {
+			const rankA = OFFER_CHILD_ORDER[a.child.tag] ?? 3.5
+			const rankB = OFFER_CHILD_ORDER[b.child.tag] ?? 3.5
+			return rankA === rankB ? a.index - b.index : rankA - rankB
+		})
+		.map(entry => entry.child)
+
 const jidServerOf = (jid: string): string => {
 	const at = String(jid ?? '').lastIndexOf('@')
 	return at >= 0 ? String(jid).slice(at + 1) : ''
@@ -715,7 +778,9 @@ export class SignalingBridge {
 				try {
 					const encrypted = await this._encryptCallKey(targetJid, destEnc.content, encCount)
 					includeDeviceIdentity = includeDeviceIdentity || encrypted.shouldIncludeDeviceIdentity
-					setNodeChildren(destNode, [encrypted.encNode])
+					// Reemplazar solo el `enc`, conservando el resto de hijos
+					// del destino y su orden: borrarlos puede dar ack 439.
+					replaceNodeChild(destNode, 'enc', encrypted.encNode)
 				} catch (err: any) {
 					this._log('[RTC ENCRYPT DEST ERROR]', err?.message || err)
 					for (const destinationNode of destinations) {
@@ -730,6 +795,7 @@ export class SignalingBridge {
 				this._appendDeviceIdentity(voipNode)
 			}
 
+			this._orderAndLogOfferChildren(voipNode, destinations.length)
 			await this._sendCallStanza(this._toBareJid(peerJid), voipNode, signalingTag, effectivePeerJid, peerJid)
 			return
 		}
@@ -744,16 +810,32 @@ export class SignalingBridge {
 					this._appendDeviceIdentity(voipNode)
 				}
 
+				if (signalingTag === 'offer') {
+					this._orderAndLogOfferChildren(voipNode, 0)
+				}
+
 				await this._sendCallStanza(targetJid, voipNode, signalingTag, effectivePeerJid, peerJid)
 				return
 			}
 		}
 
-		const routeTo =
-			signalingTag !== 'offer' && signalingTag !== 'enc_rekey'
-				? this._toBareJid(effectivePeerJid)
-				: this._toCallDeviceJid(effectivePeerJid)
+		if (signalingTag === 'offer') {
+			this._orderAndLogOfferChildren(voipNode, 0)
+		}
+
+		const routeTo = resolveVoipOutboundRoute(effectivePeerJid, baileys.jidDecode)
 		await this._sendCallStanza(routeTo, voipNode, signalingTag, effectivePeerJid, peerJid)
+	}
+
+	// Ordena los hijos del offer y registra solo tags/conteos (sin JIDs
+	// ni contenido cifrado) para diagnosticar un ack 439 con evidencia.
+	private _orderAndLogOfferChildren(voipNode: BinaryNode, destinationCount: number): void {
+		const ordered = orderVoipOfferChildren(getNodeChildren(voipNode))
+		setNodeChildren(voipNode, ordered)
+		this._log('[RTC OFFER CHILDREN]', {
+			tags: ordered.map(child => child.tag),
+			destinations: destinationCount
+		})
 	}
 
 	private async _sendCallStanza(
@@ -767,7 +849,9 @@ export class SignalingBridge {
 		this._log('[RTC SEND CALL STANZA]', {
 			tag: signalingTag,
 			toServer: jidServerOf(routeTo),
-			peerServer: jidServerOf(effectivePeerJid)
+			toHasDevice: hasConcreteDevice(routeTo, this._requireBaileys().jidDecode),
+			peerServer: jidServerOf(effectivePeerJid),
+			peerHasDevice: hasConcreteDevice(effectivePeerJid, this._requireBaileys().jidDecode)
 		})
 		await this._sock.sendNode({
 			tag: 'call',
@@ -1205,7 +1289,11 @@ export class SignalingBridge {
 			return peerJid
 		}
 
-		return this._remoteDevicePeerByCallId.get(callId) ?? peerJid
+		return resolveVoipOutboundPeerJid(
+			peerJid,
+			this._remoteDevicePeerByCallId.get(callId),
+			this._requireBaileys().jidDecode
+		)
 	}
 
 	private _expandSignalSessionTargets(jids: string[]): string[] {
