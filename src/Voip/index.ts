@@ -718,9 +718,12 @@ export class VoipClient {
 				try {
 					this._engine.endCall?.(0, true)
 				} catch {}
+
 				await new Promise(resolve => setTimeout(resolve, 500))
+
 				startResult = this._engine.startCall(startParams)
 				this._log('[RTC START CALL RESULT RETRY]', startResult)
+
 				if (startResult !== 0 && startResult !== undefined && startResult !== null) {
 					throw new Error(`startCall failed with status ${startResult}`)
 				}
