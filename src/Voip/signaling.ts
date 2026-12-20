@@ -230,6 +230,93 @@ export const orderVoipOfferChildren = <T extends { tag: string }>(children: T[])
 		})
 		.map(entry => entry.child)
 
+type VoipNodeLike = {
+	tag: string
+	attrs?: Record<string, unknown>
+	content?: unknown
+}
+
+const voipNodeChildren = (node: VoipNodeLike): VoipNodeLike[] =>
+	Array.isArray(node.content) ? (node.content as VoipNodeLike[]) : []
+
+/**
+ * Offer ligero (chat de voz): sin `destination`/`enc` y con
+ * `group_info` o `silence`. No timbra a nadie y el servidor lo
+ * rechazó con ack 439 cuando el puente le añadió `call-creator`
+ * de llamada normal; ese offer debe salir como lo emitió el motor.
+ */
+export const isVoipLightweightOffer = (children: Array<{ tag: string }>): boolean => {
+	const tags = new Set(children.map(child => child.tag))
+	return !tags.has('destination') && !tags.has('enc') && (tags.has('group_info') || tags.has('silence'))
+}
+
+const summarizeAttrValues = (attrs: Record<string, unknown> | undefined): Record<string, string> => {
+	const summary: Record<string, string> = {}
+	for (const [key, value] of Object.entries(attrs ?? {})) {
+		const text = String(value ?? '')
+		// Solo valores cortos y sin forma de identificador: el resto va
+		// como longitud, nunca el valor (JIDs, tokens, candidatos).
+		summary[key] = /^[a-zA-Z0-9_.-]{1,16}$/.test(text) && !/^\d{7,}$/.test(text) ? text : `<len:${text.length}>`
+	}
+
+	return summary
+}
+
+const countCandidateTypes = (node: VoipNodeLike, counts: Record<string, number>): void => {
+	const typ = String(node.attrs?.typ ?? node.attrs?.type ?? '').toLowerCase()
+	if (node.tag === 'candidate' || typ === 'relay' || typ === 'host' || typ === 'srflx') {
+		const kind = typ === 'relay' || typ === 'host' || typ === 'srflx' ? typ : 'other'
+		counts[kind] = (counts[kind] ?? 0) + 1
+	}
+
+	if (typeof node.content === 'string') {
+		for (const kind of ['relay', 'host', 'srflx']) {
+			const matches = node.content.match(new RegExp(`typ ${kind}\\b`, 'g'))
+			if (matches) {
+				counts[kind] = (counts[kind] ?? 0) + matches.length
+			}
+		}
+	}
+
+	for (const child of voipNodeChildren(node)) {
+		countCandidateTypes(child, counts)
+	}
+}
+
+/**
+ * Resumen enmascarado de un nodo de señalización: tags, claves de
+ * atributos, conteos y tipos de candidato. Sin JIDs, IPs, tokens ni
+ * contenido cifrado; sirve para diagnosticar ack 439 y el transport
+ * tras el accept sin filtrar identificadores al panel.
+ */
+export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, unknown> => {
+	const children = voipNodeChildren(node)
+	const candidates: Record<string, number> = {}
+	countCandidateTypes(node, candidates)
+	const summary: Record<string, unknown> = {
+		tag: node.tag,
+		attrKeys: Object.keys(node.attrs ?? {}),
+		childTags: children.map(child => child.tag),
+		children: children.length
+	}
+	if (Object.keys(candidates).length) {
+		summary.candidates = candidates
+	}
+
+	for (const tag of ['group_info', 'silence']) {
+		const child = children.find(entry => entry.tag === tag)
+		if (child) {
+			summary[tag] = {
+				attrs: summarizeAttrValues(child.attrs),
+				childTags: voipNodeChildren(child).map(entry => entry.tag),
+				contentLength: typeof child.content === 'string' ? child.content.length : voipNodeChildren(child).length
+			}
+		}
+	}
+
+	return summary
+}
+
 const jidServerOf = (jid: string): string => {
 	const at = String(jid ?? '').lastIndexOf('@')
 	return at >= 0 ? String(jid).slice(at + 1) : ''
@@ -766,7 +853,16 @@ export class SignalingBridge {
 
 		const signalingTag = String(voipNode.tag)
 		const effectivePeerJid = this._resolveOutboundPeerJid(callId, peerJid)
-		if (signalingTag === 'offer' && !voipNode.attrs['call-creator']) {
+		const lightweightOffer = signalingTag === 'offer' && isVoipLightweightOffer(getNodeChildren(voipNode))
+		if (signalingTag === 'offer' || signalingTag === 'transport') {
+			this._log(`[RTC ${signalingTag.toUpperCase()} OUT]`, {
+				...summarizeVoipSignalingNode(voipNode),
+				lightweight: lightweightOffer,
+				hasCallCreator: !!voipNode.attrs['call-creator']
+			})
+		}
+
+		if (signalingTag === 'offer' && !lightweightOffer && !voipNode.attrs['call-creator']) {
 			const selfCreator =
 				this._sock.authState?.creds?.me?.lid ||
 				this._sock.authState?.creds?.me?.lidJid ||
@@ -866,6 +962,17 @@ export class SignalingBridge {
 	// Ordena los hijos del offer y registra solo tags/conteos (sin JIDs
 	// ni contenido cifrado) para diagnosticar un ack 439 con evidencia.
 	private _orderAndLogOfferChildren(voipNode: BinaryNode, destinationCount: number): void {
+		// El offer ligero sale intacto: reordenarlo no aporta y cualquier
+		// mutación es sospechosa frente al ack 439 del chat de voz.
+		if (isVoipLightweightOffer(getNodeChildren(voipNode))) {
+			this._log('[RTC OFFER CHILDREN]', {
+				tags: getNodeChildren(voipNode).map(child => child.tag),
+				destinations: destinationCount,
+				lightweight: true
+			})
+			return
+		}
+
 		const ordered = orderVoipOfferChildren(getNodeChildren(voipNode))
 		setNodeChildren(voipNode, ordered)
 		this._log('[RTC OFFER CHILDREN]', {
@@ -962,6 +1069,10 @@ export class SignalingBridge {
 		const epochId = voipChild.attrs.e ?? node.attrs.e ?? '0'
 		const timestamp = voipChild.attrs.t ?? node.attrs.t ?? '0'
 		const offline = !!(voipChild.attrs.offline ?? node.attrs.offline)
+		if (voipChild.tag === 'transport' || voipChild.tag === 'offer') {
+			this._log(`[RTC ${String(voipChild.tag).toUpperCase()} IN]`, summarizeVoipSignalingNode(voipChild))
+		}
+
 		let usableNode = voipChild
 		if (getBinaryNodeChild(voipChild, 'enc')) {
 			usableNode = await this._maybeDecryptEnc(voipChild, senderDeviceJid)
