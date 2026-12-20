@@ -23,7 +23,7 @@
  *   existente; no hay endpoints externos propios.
  */
 
-import type { BinaryNode } from '../WABinary/index.js'
+import type { BinaryNode, JidServer } from '../WABinary/index.js'
 import type { WasmEngine } from './wasm-engine.js'
 
 // TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
@@ -41,7 +41,7 @@ const ACK_TIMEOUT_MS = 15000
  */
 export interface BaileysModule {
 	jidDecode: (jid: string) => { user?: string; server?: string; device?: number } | undefined
-	jidEncode: (user: string, server: string) => string
+	jidEncode: (user: string, server: JidServer) => string
 	decodeBinaryNode: (buffer: Buffer | Uint8Array) => Promise<BinaryNode>
 	encodeBinaryNode: (node: BinaryNode) => Uint8Array
 	getBinaryNodeChild: (node: BinaryNode, tag: string) => BinaryNode | undefined
@@ -99,6 +99,54 @@ const removeNodeChildrenByTag = (node: BinaryNode, tag: string): void => {
 const parseCountAttr = (value: unknown, fallback = 0): number => {
 	const parsed = Number(value)
 	return Number.isFinite(parsed) ? parsed : fallback
+}
+
+type JidDecodeFn = BaileysModule['jidDecode']
+type JidEncodeFn = BaileysModule['jidEncode']
+
+// Servidores que no son un usuario: una llamada de grupo se direcciona a
+// `<call-id>@call` y un grupo a `<id>@g.us`. Forzar `s.whatsapp.net` en
+// esos casos manda el stanza a un usuario inexistente y nadie suena.
+const NON_USER_SERVERS = new Set(['call', 'g.us', 'broadcast', 'newsletter'])
+
+const resolveJidServer = (jid: string, decodedServer: string | undefined): JidServer => {
+	if (decodedServer) {
+		return decodedServer as JidServer
+	}
+
+	return String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+}
+
+export const toVoipBareJid = (jid: string, jidDecode: JidDecodeFn, jidEncode: JidEncodeFn): string => {
+	const decoded = jidDecode(jid)
+	if (!decoded?.user) {
+		return jid
+	}
+
+	return jidEncode(decoded.user, resolveJidServer(jid, decoded.server))
+}
+
+export const toVoipCallDeviceJid = (jid: string, jidDecode: JidDecodeFn): string => {
+	const decoded = jidDecode(jid)
+	if (!decoded?.user) {
+		return jid
+	}
+
+	const server = resolveJidServer(jid, decoded.server)
+	if (NON_USER_SERVERS.has(server)) {
+		return `${decoded.user}@${server}`
+	}
+
+	if (decoded.device === undefined || decoded.device === null) {
+		return `${decoded.user}:0@${server}`
+	}
+
+	return `${decoded.user}:${decoded.device}@${server}`
+}
+
+const jidServerOf = (jid: string): string => {
+	const at = String(jid ?? '').lastIndexOf('@')
+	return at >= 0 ? String(jid).slice(at + 1) : ''
 }
 
 /**
@@ -717,10 +765,9 @@ export class SignalingBridge {
 	): Promise<void> {
 		const stanzaId = this._sock.generateMessageTag()
 		this._log('[RTC SEND CALL STANZA]', {
-			to: routeTo,
-			id: stanzaId,
 			tag: signalingTag,
-			peer: effectivePeerJid
+			toServer: jidServerOf(routeTo),
+			peerServer: jidServerOf(effectivePeerJid)
 		})
 		await this._sock.sendNode({
 			tag: 'call',
@@ -735,7 +782,12 @@ export class SignalingBridge {
 				}
 
 				const ackNode = await this._sock.waitForMessage(stanzaId, ACK_TIMEOUT_MS)
-				this._log('[RTC CALL ACK]', ackNode?.attrs || null)
+				this._log('[RTC CALL ACK]', {
+					tag: signalingTag,
+					toServer: jidServerOf(routeTo),
+					error: ackNode?.attrs?.error ?? null,
+					type: ackNode?.attrs?.type ?? null
+				})
 				if (!ackNode || !this._voip) {
 					return
 				}
@@ -1073,36 +1125,17 @@ export class SignalingBridge {
 	}
 
 	private _toBareJid(jid: string): string {
-		const baileys = this._requireBaileys()
-		const { jidDecode, jidEncode } = baileys
-		const decoded = jidDecode(jid)
-		if (!decoded?.user) {
-			return jid
-		}
-
-		const server = String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
-		return jidEncode(decoded.user, server)
+		const { jidDecode, jidEncode } = this._requireBaileys()
+		return toVoipBareJid(jid, jidDecode, jidEncode)
 	}
 
 	private _toCallDeviceJid(jid: string): string {
-		const baileys = this._requireBaileys()
-		const { jidDecode } = baileys
-		const decoded = jidDecode(jid)
-		if (!decoded?.user) {
-			return jid
-		}
-
-		const server = String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
-		if (decoded.device === undefined || decoded.device === null) {
-			return `${decoded.user}:0@${server}`
-		}
-
-		return `${decoded.user}:${decoded.device}@${server}`
+		const { jidDecode } = this._requireBaileys()
+		return toVoipCallDeviceJid(jid, jidDecode)
 	}
 
 	private _toPrimaryDeviceJid(jid: string): string | undefined {
-		const baileys = this._requireBaileys()
-		const { jidDecode } = baileys
+		const { jidDecode } = this._requireBaileys()
 		const decoded = jidDecode(jid)
 		if (!decoded?.user) {
 			return undefined
@@ -1113,7 +1146,11 @@ export class SignalingBridge {
 			return undefined
 		}
 
-		const server = String(jid).endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+		const server = resolveJidServer(jid, decoded.server)
+		if (NON_USER_SERVERS.has(server)) {
+			return undefined
+		}
+
 		return `${decoded.user}:0@${server}`
 	}
 
