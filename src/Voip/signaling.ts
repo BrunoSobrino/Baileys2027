@@ -250,6 +250,35 @@ export const isVoipLightweightOffer = (children: Array<{ tag: string }>): boolea
 	return !tags.has('destination') && !tags.has('enc') && (tags.has('group_info') || tags.has('silence'))
 }
 
+/**
+ * Byte final del hijo `capability` del offer. El servidor rechaza con
+ * ack 439 el offer cuyo capability termina en 0x07 (versión vieja del
+ * motor); el valor aceptado termina en 0x13. El contenido lo genera el
+ * WASM y no se puede cambiar en la fuente, así que se reescribe ese
+ * único byte al enviar, sin tocar el resto del hijo. Solo se registra
+ * longitud y byte final: el contenido no lleva identificadores, pero
+ * tampoco aporta nada más al diagnóstico.
+ */
+export const rewriteVoipCapabilityByte = (
+	children: Array<{ tag: string; content?: unknown }>
+): { found: boolean; length: number; lastByte: number | null; rewritten: boolean } => {
+	const capability = children.find(child => child.tag === 'capability')
+	if (!capability || !(capability.content instanceof Uint8Array) || capability.content.length === 0) {
+		return { found: !!capability, length: 0, lastByte: null, rewritten: false }
+	}
+
+	const bytes = capability.content
+	const lastByte = bytes[bytes.length - 1] ?? null
+	if (lastByte !== 0x07) {
+		return { found: true, length: bytes.length, lastByte, rewritten: false }
+	}
+
+	const next = Uint8Array.from(bytes)
+	next[next.length - 1] = 0x13
+	capability.content = next
+	return { found: true, length: bytes.length, lastByte, rewritten: true }
+}
+
 const summarizeAttrValues = (attrs: Record<string, unknown> | undefined): Record<string, string> => {
 	const summary: Record<string, string> = {}
 	for (const [key, value] of Object.entries(attrs ?? {})) {
@@ -854,11 +883,13 @@ export class SignalingBridge {
 		const signalingTag = String(voipNode.tag)
 		const effectivePeerJid = this._resolveOutboundPeerJid(callId, peerJid)
 		const lightweightOffer = signalingTag === 'offer' && isVoipLightweightOffer(getNodeChildren(voipNode))
+		const capability = signalingTag === 'offer' ? rewriteVoipCapabilityByte(getNodeChildren(voipNode)) : undefined
 		if (signalingTag === 'offer' || signalingTag === 'transport') {
 			this._log(`[RTC ${signalingTag.toUpperCase()} OUT]`, {
 				...summarizeVoipSignalingNode(voipNode),
 				lightweight: lightweightOffer,
-				hasCallCreator: !!voipNode.attrs['call-creator']
+				hasCallCreator: !!voipNode.attrs['call-creator'],
+				...(capability ? { capability } : {})
 			})
 		}
 
