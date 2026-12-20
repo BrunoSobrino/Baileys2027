@@ -864,6 +864,7 @@ export class VoipClient {
 			// lobby @call). El lobby ligero necesita al menos dos.
 			throw new Error('voice chat needs at least two participants')
 		}
+
 		const participantCounts = {
 			members: resolved.length,
 			withPn: pnUserJids.filter(Boolean).length,
