@@ -182,6 +182,29 @@ export const resolveVoipOutboundPeerJid = (
 export const resolveVoipOutboundRoute = (effectivePeerJid: string, jidDecode: JidDecodeFn): string =>
 	toVoipCallDeviceJid(effectivePeerJid, jidDecode)
 
+/**
+ * Ruta de un stanza con hijo `destination`. El offer va al usuario pelón
+ * (o a `@call` en grupo) y el servidor reparte por destination; pero un
+ * `terminate` tras el accept trae en destination el dispositivo que no
+ * aceptó, y mandarlo pelón golpeaba la llamada aceptada. Fuera del offer
+ * se direcciona al primer destino con dispositivo concreto.
+ */
+export const resolveVoipDestinationRoute = (
+	signalingTag: string,
+	peerJid: string,
+	destinationJids: string[],
+	effectivePeerJid: string,
+	jidDecode: JidDecodeFn,
+	jidEncode: JidEncodeFn
+): string => {
+	if (signalingTag === 'offer') {
+		return toVoipBareJid(peerJid, jidDecode, jidEncode)
+	}
+
+	const target = destinationJids.find(jid => hasConcreteDevice(jid, jidDecode))
+	return resolveVoipOutboundRoute(target ?? effectivePeerJid, jidDecode)
+}
+
 // Orden de hijos que el servidor exige en el offer de llamada; fuera de
 // este orden responde ack 439. El puente muta el offer del WASM
 // (reemplaza `enc`, añade `device-identity`) y puede desordenarlo.
@@ -796,7 +819,20 @@ export class SignalingBridge {
 			}
 
 			this._orderAndLogOfferChildren(voipNode, destinations.length)
-			await this._sendCallStanza(this._toBareJid(peerJid), voipNode, signalingTag, effectivePeerJid, peerJid)
+			await this._sendCallStanza(
+				resolveVoipDestinationRoute(
+					signalingTag,
+					peerJid,
+					destinationJids,
+					effectivePeerJid,
+					baileys.jidDecode,
+					baileys.jidEncode
+				),
+				voipNode,
+				signalingTag,
+				effectivePeerJid,
+				peerJid
+			)
 			return
 		}
 
