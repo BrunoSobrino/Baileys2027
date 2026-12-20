@@ -181,7 +181,22 @@ export interface VoipCallOptions {
 export interface VoipGroupCallOptions extends VoipCallOptions {
 	participants?: string[]
 	metadata?: any
+	/**
+	 * Chat de voz del grupo en vez de llamada grupal: abre el modo ligero
+	 * (`isLightWeight` del motor) y la gente entra sin que le timbre.
+	 */
+	voiceChat?: boolean
+	/** Tipo de entrada al lobby que entiende el motor; defecto 0. */
+	lobbyEntryType?: number
 }
+
+/** Modo de arranque de `callGroup` tal como lo recibe el motor. */
+export const resolveGroupCallMode = (
+	opts: Pick<VoipGroupCallOptions, 'voiceChat' | 'lobbyEntryType'>
+): { isLightWeight: boolean; lobbyEntryType: number } => ({
+	isLightWeight: !!opts.voiceChat,
+	lobbyEntryType: Number(opts.lobbyEntryType ?? 0) || 0
+})
 
 /** Invitación a una llamada de grupo en curso (tal como llega por XMPP). */
 export interface VoipCallInvite {
@@ -823,11 +838,13 @@ export class VoipClient {
 				this._activeCall = null
 			}
 		})
+		const mode = resolveGroupCallMode(opts)
 		const participantCounts = {
 			members: resolved.length,
 			withPn: pnUserJids.filter(Boolean).length,
 			withLid: lidUserJids.filter(Boolean).length,
-			devices: deviceJidsCsv.join(',').split(',').filter(Boolean).length
+			devices: deviceJidsCsv.join(',').split(',').filter(Boolean).length,
+			voiceChat: mode.isLightWeight
 		}
 		this._log('[RTC START GROUP CALL PARAMS]', participantCounts)
 		try {
@@ -838,6 +855,8 @@ export class VoipClient {
 				callId,
 				isVideo: call._video,
 				groupJid,
+				isLightWeight: mode.isLightWeight,
+				lobbyEntryType: mode.lobbyEntryType,
 				chatName: metadata?.subject ?? ''
 			})
 			this._log('[RTC START GROUP CALL RESULT]', startResult)
