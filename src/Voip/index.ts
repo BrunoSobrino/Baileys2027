@@ -858,6 +858,13 @@ export class VoipClient {
 			}
 		})
 		const mode = resolveGroupCallMode(opts)
+		if (mode.isLightWeight && resolved.length < 2) {
+			// Con un solo participante el motor convierte el chat de voz
+			// en llamada 1:1 al peer (offer a @lid, sin group_info ni
+			// lobby @call). El lobby ligero necesita al menos dos.
+			throw new Error('voice chat needs at least two participants')
+		}
+
 		const participantCounts = {
 			members: resolved.length,
 			withPn: pnUserJids.filter(Boolean).length,

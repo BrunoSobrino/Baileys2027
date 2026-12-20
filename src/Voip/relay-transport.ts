@@ -116,6 +116,8 @@ interface RelayConnection {
 	sentMedia: boolean
 	lastRxPacketTime: number
 	isReconnecting: boolean
+	triedAlternatePort: boolean
+	iceCandidateTypes: Set<string>
 	stats: Omit<RelayStats, 'openConnections'>
 }
 
@@ -135,6 +137,10 @@ const getRelayLookupId = (ip: string, port: number): string =>
 
 const getRtcConnectPort = (info: RelayInfo): number =>
 	info.ip === '157.240.24.133' ? FAUX_WEB_CLIENT_RELAY_PORT : info.port
+
+/** Puerto relay alternativo: el de la lista (original) y el web se alternan. */
+export const getAlternateRelayPort = (port: number): number =>
+	port === TRUE_WEB_CLIENT_RELAY_PORT ? FAUX_WEB_CLIENT_RELAY_PORT : TRUE_WEB_CLIENT_RELAY_PORT
 
 const getVoipStackPort = (info: RelayInfo): number => {
 	if (USE_ORIGINAL_RELAY_PORTS) {
@@ -302,7 +308,16 @@ export class RelayRtcTransport {
 		this._log('[RTC RELAY STATE]', {
 			state: connection.state,
 			iceState: connection.peerConnection?.iceConnectionState ?? null,
+			connectionState: connection.peerConnection?.connectionState ?? null,
+			iceGatheringState: connection.peerConnection?.iceGatheringState ?? null,
 			dataChannelState: connection.dataChannel?.readyState ?? null,
+			relayPort: connection.info.port,
+			alternatePortTried: connection.triedAlternatePort,
+			localCandidateTypes: [...connection.iceCandidateTypes],
+			hasRelayToken: !!connection.info.token,
+			hasAuthToken: !!connection.info.authToken,
+			relayKeyLength: connection.info.key?.length ?? 0,
+			edgerayDtlsActive: connection.info.enableEdgerayDtlsActiveMode,
 			bufferedPackets: connection.packetBuffer.length,
 			sentPackets: connection.stats.sentPackets,
 			receivedPackets: connection.stats.receivedPackets,
@@ -480,6 +495,8 @@ export class RelayRtcTransport {
 			sentMedia: false,
 			lastRxPacketTime: 0,
 			isReconnecting: false,
+			triedAlternatePort: false,
+			iceCandidateTypes: new Set<string>(),
 			stats: createEmptyStats()
 		}
 	}
@@ -530,9 +547,38 @@ export class RelayRtcTransport {
 		connection.connectPromise = promise
 		try {
 			await promise
+		} catch (err: any) {
+			// Sin esto, un fallo al cargar wrtc o al crear la oferta era un
+			// rechazo sin registrar y el relay quedaba en silencio.
+			connection.state = 'failed'
+			this._log('[RTC RELAY CONNECT ERROR]', {
+				errorName: err?.name ?? 'Error',
+				errorMessage: String(err?.message ?? err).slice(0, 200),
+				relayPort: connection.info.port
+			})
+			this._logState(connection)
+			this._retryAlternatePort(connection)
 		} finally {
 			connection.connectPromise = null
 		}
+	}
+
+	/**
+	 * Si ICE no abre por el puerto de la lista, reintenta una vez por el
+	 * puerto web alternativo (3478/3480). En paneles con UDP filtrado o
+	 * con el puerto original cerrado, el otro puede responder; si tampoco,
+	 * el estado failed con candidatos y conteos queda registrado.
+	 */
+	private _retryAlternatePort(connection: RelayConnection): void {
+		if (connection.triedAlternatePort || connection.state === 'open') {
+			return
+		}
+
+		connection.triedAlternatePort = true
+		connection.info = { ...connection.info, port: getAlternateRelayPort(connection.info.port) }
+		connection.state = 'none'
+		this._log('[RTC RELAY ALTERNATE PORT RETRY]', { relayPort: connection.info.port })
+		void this._ensureConnection(connection.info)
 	}
 
 	private async _connect(connection: RelayConnection): Promise<void> {
@@ -574,8 +620,12 @@ export class RelayRtcTransport {
 			}
 		}
 
-		dc.onerror = () => {
+		dc.onerror = (event: any) => {
 			connection.state = 'failed'
+			this._log('[RTC RELAY DATA CHANNEL ERROR]', {
+				errorMessage: String(event?.error?.message ?? event?.message ?? 'unknown').slice(0, 200)
+			})
+			this._logState(connection)
 		}
 
 		dc.onmessage = (event: any) => {
@@ -583,23 +633,45 @@ export class RelayRtcTransport {
 		}
 
 		pc.onicecandidate = (event: any) => {
-			if (event.candidate?.candidate && !connection.iceCandidate) {
-				connection.iceCandidate = event.candidate.candidate
+			if (event.candidate?.candidate) {
+				const type = / typ (\w+)/.exec(event.candidate.candidate)?.[1]
+				if (type) {
+					connection.iceCandidateTypes.add(type)
+				}
+
+				if (!connection.iceCandidate) {
+					connection.iceCandidate = event.candidate.candidate
+				}
 			}
 		}
 
+		pc.onicecandidateerror = (event: any) => {
+			this._log('[RTC RELAY ICE CANDIDATE ERROR]', {
+				errorCode: event?.errorCode ?? null,
+				errorText: String(event?.errorText ?? '').slice(0, 200)
+			})
+		}
+
 		pc.oniceconnectionstatechange = () => {
-			if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+			const iceFailed = pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed'
+			if (iceFailed) {
 				connection.state = 'failed'
 			}
 
 			this._logState(connection)
+			if (iceFailed) {
+				this._retryAlternatePort(connection)
+			}
 		}
 
 		connection.connectionTimeout = setTimeout(() => {
 			if (connection.state === 'connecting') {
 				connection.state = 'failed'
+				// Registrar ANTES de cerrar: cerrando primero, el panel
+				// recibía iceState/dataChannelState en null sin evidencia.
+				this._logState(connection, { connectTimeout: true })
 				this._closePeerObjects(connection)
+				this._retryAlternatePort(connection)
 			}
 		}, CONNECTION_TIMEOUT_MS)
 		const offer = await pc.createOffer()
@@ -653,8 +725,13 @@ export class RelayRtcTransport {
 				}
 			}
 
-			dc.onerror = () => {
+			dc.onerror = (event: any) => {
 				connection.state = 'failed'
+				this._log('[RTC RELAY DATA CHANNEL ERROR]', {
+					errorMessage: String(event?.error?.message ?? event?.message ?? 'unknown').slice(0, 200),
+					iceRestart: true
+				})
+				this._logState(connection, { iceRestart: true })
 			}
 
 			dc.onmessage = (event: any) => {
@@ -662,9 +739,24 @@ export class RelayRtcTransport {
 			}
 
 			pc.onicecandidate = (event: any) => {
-				if (event.candidate?.candidate && !connection.iceCandidate) {
-					connection.iceCandidate = event.candidate.candidate
+				if (event.candidate?.candidate) {
+					const type = / typ (\w+)/.exec(event.candidate.candidate)?.[1]
+					if (type) {
+						connection.iceCandidateTypes.add(type)
+					}
+
+					if (!connection.iceCandidate) {
+						connection.iceCandidate = event.candidate.candidate
+					}
 				}
+			}
+
+			pc.onicecandidateerror = (event: any) => {
+				this._log('[RTC RELAY ICE CANDIDATE ERROR]', {
+					errorCode: event?.errorCode ?? null,
+					errorText: String(event?.errorText ?? '').slice(0, 200),
+					iceRestart: true
+				})
 			}
 
 			pc.oniceconnectionstatechange = () => {
