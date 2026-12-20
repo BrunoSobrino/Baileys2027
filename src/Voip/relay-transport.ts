@@ -495,8 +495,8 @@ export class RelayRtcTransport {
 			sentMedia: false,
 			lastRxPacketTime: 0,
 			isReconnecting: false,
-		triedAlternatePort: false,
-		iceCandidateTypes: new Set<string>(),
+			triedAlternatePort: false,
+			iceCandidateTypes: new Set<string>(),
 			stats: createEmptyStats()
 		}
 	}
