@@ -710,6 +710,7 @@ export class VoipClient {
 			}
 			let startResult = this._engine.startCall(startParams)
 			this._log('[RTC START CALL RESULT]', startResult)
+
 			if (startResult !== 0 && startResult !== undefined && startResult !== null) {
 				// Resultado distinto de 0 (p. ej. 70008 con una llamada anterior
 				// aún viva en el motor): sin offer no hay timbre, y dejarlo pasar
