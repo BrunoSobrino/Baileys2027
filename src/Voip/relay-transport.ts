@@ -48,6 +48,8 @@ const WRTC_SPECIFIER = '@roamhq/wrtc'
 export interface RelayTransportConfig {
 	onTransportMessage: (data: Uint8Array, ip: string, port: number) => void
 	onIceRtt?: (rttMs: number, ip: string, port: number) => void
+	/** Logger enmascarado: solo estados y conteos, sin IPs ni tokens. */
+	logger?: (...args: any[]) => void
 }
 
 /** Un relay tal como lo describe la lista que entrega el motor. */
@@ -292,6 +294,23 @@ export class RelayRtcTransport {
 		this.config = config
 	}
 
+	private _log(...args: any[]): void {
+		this.config.logger?.(...args)
+	}
+
+	private _logState(connection: RelayConnection, extra: Record<string, unknown> = {}): void {
+		this._log('[RTC RELAY STATE]', {
+			state: connection.state,
+			iceState: connection.peerConnection?.iceConnectionState ?? null,
+			dataChannelState: connection.dataChannel?.readyState ?? null,
+			bufferedPackets: connection.packetBuffer.length,
+			sentPackets: connection.stats.sentPackets,
+			receivedPackets: connection.stats.receivedPackets,
+			droppedPackets: connection.stats.droppedPackets,
+			...extra
+		})
+	}
+
 	updateRelayList(update: RelayListUpdate): void {
 		const nextInfoById = new Map<string, RelayInfo>()
 		for (const relay of update.relays ?? []) {
@@ -361,6 +380,7 @@ export class RelayRtcTransport {
 		}
 
 		this._relayInfoById.clear()
+		this._log('[RTC RELAY LIST]', { relays: nextInfoById.size })
 		for (const [id, info] of nextInfoById) {
 			this._relayInfoById.set(id, info)
 			void this._ensureConnection(info)
@@ -543,6 +563,7 @@ export class RelayRtcTransport {
 				connection.connectionTimeout = null
 			}
 
+			this._logState(connection)
 			this._flushBufferedPackets(connection)
 			this._startIceRttPolling(connection)
 		}
@@ -571,6 +592,8 @@ export class RelayRtcTransport {
 			if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
 				connection.state = 'failed'
 			}
+
+			this._logState(connection)
 		}
 
 		connection.connectionTimeout = setTimeout(() => {
@@ -619,6 +642,7 @@ export class RelayRtcTransport {
 			dc.onopen = () => {
 				connection.state = 'open'
 				connection.isReconnecting = false
+				this._logState(connection)
 				this._flushBufferedPackets(connection)
 				this._startIceRttPolling(connection)
 			}
@@ -641,6 +665,14 @@ export class RelayRtcTransport {
 				if (event.candidate?.candidate && !connection.iceCandidate) {
 					connection.iceCandidate = event.candidate.candidate
 				}
+			}
+
+			pc.oniceconnectionstatechange = () => {
+				if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+					connection.state = 'failed'
+				}
+
+				this._logState(connection, { iceRestart: true })
 			}
 
 			const offer = await pc.createOffer({
@@ -674,6 +706,10 @@ export class RelayRtcTransport {
 		const packet = toUint8Array(raw)
 		if (!packet) {
 			return
+		}
+
+		if (!connection.hasReceivedFirstPacket) {
+			this._logState(connection, { firstPacket: true, packetBytes: packet.byteLength })
 		}
 
 		connection.stats.receivedPackets += 1

@@ -1030,7 +1030,8 @@ export class VoipClient {
 		const signaling = this._signaling
 		this._relay = new RelayRtcTransport({
 			onTransportMessage: (data, ip, port) => this._engine?.handleOnTransportMessage(data, ip, port),
-			onIceRtt: (rttMs, ip, port) => this._engine?.updateIceRtt(rttMs, ip, port)
+			onIceRtt: (rttMs, ip, port) => this._engine?.updateIceRtt(rttMs, ip, port),
+			logger: this._log
 		})
 		this._engine = new WasmEngine({
 			callbacks: {
@@ -1163,6 +1164,10 @@ export class VoipClient {
 		if (eventType === 16 && parsed) {
 			const callState = Number(info.call_state ?? info.callState ?? 0)
 			this._log('[RTC CALL STATE]', callState)
+			if (callState === CallState.AcceptReceived || callState === CallState.Active) {
+				this._log('[RTC RELAY STATS]', this._relay?.getStats() ?? null)
+			}
+
 			call?._updateState(callState)
 			if (callState === CallState.Active && call) {
 				this._captureStartRequested = true
