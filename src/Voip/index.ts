@@ -99,6 +99,20 @@ export const buildGroupCallParticipantArrays = (
 	})
 })
 
+/**
+ * El motor emite Idle (0) como estado inicial antes de Calling. Tratar ese
+ * primer Idle como fin mataba la llamada localmente (feeder sin arrancar,
+ * teléfono en «Conectando») aunque el motor siguiera con ella. Idle solo
+ * termina si antes hubo un estado no-Idle.
+ */
+export const shouldForceEndOnCallState = (state: number, seenNonIdleState: boolean): boolean =>
+	state === CallState.ActiveElsewhere || state === CallState.Ending || (state === CallState.Idle && seenNonIdleState)
+
+const jidServerOf = (jid: string): string => {
+	const at = String(jid ?? '').lastIndexOf('@')
+	return at >= 0 ? String(jid).slice(at + 1) : ''
+}
+
 const computeHkdf = (key: Uint8Array, salt: Uint8Array, info: Uint8Array, length: number): Uint8Array => {
 	const effectiveSalt = salt && salt.length > 0 ? Buffer.from(salt) : Buffer.alloc(SHA256_LEN, 0)
 	const prk = createHmac('sha256', effectiveSalt).update(key).digest()
@@ -196,6 +210,7 @@ export class ActiveCall extends EventEmitter {
 	groupJid?: string
 
 	_state: CallStateValue = CallState.Idle
+	_seenNonIdleState = false
 	_endResolver: (reason: string) => void = () => {}
 	_endPromise: Promise<string>
 	_endTimer: ReturnType<typeof setTimeout> | null = null
@@ -421,6 +436,11 @@ export class ActiveCall extends EventEmitter {
 	}
 
 	_updateState(state: number): void {
+		const seenNonIdleState = this._seenNonIdleState
+		if (state !== CallState.Idle) {
+			this._seenNonIdleState = true
+		}
+
 		this._state = state as CallStateValue
 		if (state === CallState.PreacceptReceived) {
 			this.emit('ringing')
@@ -431,7 +451,7 @@ export class ActiveCall extends EventEmitter {
 					this.engine.startScreenShare()
 				} catch {}
 			}
-		} else if (state === CallState.Idle || state === CallState.ActiveElsewhere || state === CallState.Ending) {
+		} else if (shouldForceEndOnCallState(state, seenNonIdleState)) {
 			this._forceEnd('ended')
 		}
 	}
@@ -654,13 +674,11 @@ export class VoipClient {
 			}
 		})
 		this._log('[RTC START CALL PARAMS]', {
-			peerJid,
-			peerPn,
-			peerList: deviceList,
-			callId,
+			peerServer: jidServerOf(peerJid),
+			devices: deviceList.length,
 			isLidCall,
-			targetPnJid,
-			peerLid,
+			hasPeerPn: !!peerPn,
+			hasPeerLid: !!peerLid,
 			hasTcToken: !!tcToken,
 			tcTokenLength: tcToken?.length || 0
 		})
@@ -811,7 +829,7 @@ export class VoipClient {
 			withLid: lidUserJids.filter(Boolean).length,
 			devices: deviceJidsCsv.join(',').split(',').filter(Boolean).length
 		}
-		this._log('[RTC START GROUP CALL PARAMS]', { callId, ...participantCounts })
+		this._log('[RTC START GROUP CALL PARAMS]', participantCounts)
 		try {
 			const startResult = this._engine.startGroupCall({
 				pnUserJids,
@@ -980,8 +998,7 @@ export class VoipClient {
 			callbacks: {
 				onSignalingXmpp: (peerJid, callId, xmlPayload) => {
 					this._log('[RTC WASM SIGNALING XMPP]', {
-						peerJid,
-						callId,
+						peerServer: jidServerOf(peerJid),
 						payloadLength: xmlPayload?.length || 0
 					})
 					return signaling.sendSignaling(peerJid, callId, xmlPayload)
@@ -1013,7 +1030,7 @@ export class VoipClient {
 			throw new Error('Tidak bisa membaca JID bot dari socket utama.')
 		}
 
-		this._log('[RTC SELF JID]', { selfPnJid, selfLidJid })
+		this._log('[RTC SELF JID]', { hasSelfPn: !!selfPnJid, hasSelfLid: !!selfLidJid })
 		this._engine.initVoipStack(selfPnJid, selfPnJid, selfLidJid)
 		await this._engine.waitForVoipStackReady()
 		try {
@@ -1089,7 +1106,7 @@ export class VoipClient {
 		this._log('[RTC CALL EVENT]', {
 			eventType,
 			hasData: !!eventData,
-			data: eventData
+			dataLength: eventData?.length || 0
 		})
 		const call = this._activeCall
 		let parsed: any
