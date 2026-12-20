@@ -698,7 +698,7 @@ export class VoipClient {
 			tcTokenLength: tcToken?.length || 0
 		})
 		try {
-			const startResult = this._engine.startCall({
+			const startParams = {
 				peerJid,
 				peerPn,
 				peerList: deviceList,
@@ -707,8 +707,23 @@ export class VoipClient {
 				isLidCall,
 				isFromDialer: false,
 				extraData: tcToken ?? undefined
-			})
+			}
+			let startResult = this._engine.startCall(startParams)
 			this._log('[RTC START CALL RESULT]', startResult)
+			if (startResult !== 0 && startResult !== undefined && startResult !== null) {
+				// Resultado distinto de 0 (p. ej. 70008 con una llamada anterior
+				// aún viva en el motor): sin offer no hay timbre, y dejarlo pasar
+				// crea una llamada zombie. Cerrar en el motor y reintentar una vez.
+				try {
+					this._engine.endCall?.(0, true)
+				} catch {}
+				await new Promise(resolve => setTimeout(resolve, 500))
+				startResult = this._engine.startCall(startParams)
+				this._log('[RTC START CALL RESULT RETRY]', startResult)
+				if (startResult !== 0 && startResult !== undefined && startResult !== null) {
+					throw new Error(`startCall failed with status ${startResult}`)
+				}
+			}
 		} catch (err) {
 			if (this._activeCall === call) {
 				this._activeCall = null

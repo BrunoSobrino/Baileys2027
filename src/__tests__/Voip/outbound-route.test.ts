@@ -1,5 +1,10 @@
-import { orderVoipOfferChildren, resolveVoipOutboundPeerJid, resolveVoipOutboundRoute } from '../../Voip/signaling.js'
-import { jidDecode } from '../../WABinary/index.js'
+import {
+	orderVoipOfferChildren,
+	resolveVoipDestinationRoute,
+	resolveVoipOutboundPeerJid,
+	resolveVoipOutboundRoute
+} from '../../Voip/signaling.js'
+import { jidDecode, jidEncode } from '../../WABinary/index.js'
 
 describe('resolveVoipOutboundPeerJid', () => {
 	it('keeps the WASM device so terminate and transport reach different devices', () => {
@@ -54,5 +59,27 @@ describe('orderVoipOfferChildren', () => {
 	it('keeps unknown tags stable before destination', () => {
 		const children = [{ tag: 'enc' }, { tag: 'desconocido' }, { tag: 'privacy' }]
 		expect(orderVoipOfferChildren(children).map(child => child.tag)).toEqual(['privacy', 'desconocido', 'enc'])
+	})
+})
+
+describe('resolveVoipDestinationRoute', () => {
+	it('keeps the offer on the bare peer and group offer on @call', () => {
+		expect(resolveVoipDestinationRoute('offer', '1001:0@lid', ['1001:2@lid'], '1001:0@lid', jidDecode, jidEncode)).toBe(
+			'1001@lid'
+		)
+		expect(resolveVoipDestinationRoute('offer', 'ABC123@call', [], 'ABC123@call', jidDecode, jidEncode)).toBe(
+			'ABC123@call'
+		)
+	})
+
+	it('routes terminate to the destination device, not the bare user', () => {
+		// Tras el accept, destination trae el dispositivo que no aceptó;
+		// el pelón golpeaba la llamada aceptada y nunca llegaba a activa.
+		expect(
+			resolveVoipDestinationRoute('terminate', '1001@lid', ['1001:2@lid'], '1001:0@lid', jidDecode, jidEncode)
+		).toBe('1001:2@lid')
+		expect(resolveVoipDestinationRoute('terminate', '1001@lid', [], '1001:0@lid', jidDecode, jidEncode)).toBe(
+			'1001:0@lid'
+		)
 	})
 })
