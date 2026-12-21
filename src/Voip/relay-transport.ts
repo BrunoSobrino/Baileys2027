@@ -222,6 +222,16 @@ const appendRelayCandidate = (sdp: string, ip: string, port: number): string => 
 	return `${removeIceCandidates(sdp)}${candidate}\r\na=end-of-candidates\r\n`
 }
 
+/**
+ * Ufrag ICE válido para SDP (RFC 8445: 4-256 caracteres ICE). En vivo
+ * (2026-12-21) sin auth_token el ufrag salía del relay token y wrtc
+ * rechazaba el answer sintetizado («ICE ufrag must be between 4 and 256
+ * characters long») en ambos puertos: ese fallback es fútil y no debe
+ * reintentarse; solo longitudes en logs, nunca el valor.
+ */
+export const isValidIceUfrag = (ufrag: string | undefined): boolean =>
+	typeof ufrag === 'string' && ufrag.length >= 4 && ufrag.length <= 256 && /^[A-Za-z0-9+/]+$/.test(ufrag)
+
 const buildRemoteRelayAnswer = (offerSdp: string, info: RelayInfo): string => {
 	const setupLine = info.enableEdgerayDtlsActiveMode ? 'a=setup:active' : 'a=setup:passive'
 	let answerSdp = offerSdp.replace(/a=setup:actpass/g, setupLine)
@@ -346,7 +356,10 @@ export class RelayRtcTransport {
 			alternatePortTried: connection.triedAlternatePort,
 			localCandidateTypes: [...connection.iceCandidateTypes],
 			hasRelayToken: !!connection.info.token,
+			relayTokenLength: connection.info.token?.length ?? 0,
 			hasAuthToken: !!connection.info.authToken,
+			authTokenLength: connection.info.authToken?.length ?? 0,
+			iceUfragValid: isValidIceUfrag(connection.info.authToken ?? connection.info.token),
 			relayKeyLength: connection.info.key?.length ?? 0,
 			edgerayDtlsActive: connection.info.enableEdgerayDtlsActiveMode,
 			bufferedPackets: connection.packetBuffer.length,
@@ -691,6 +704,15 @@ export class RelayRtcTransport {
 	}
 
 	private async _connectWrtc(connection: RelayConnection): Promise<void> {
+		if (!isValidIceUfrag(connection.info.authToken ?? connection.info.token)) {
+			// Sin ufrag ICE válido el answer sintetizado siempre rechaza;
+			// fallar visible una vez, sin puerto alternativo ni bucle.
+			connection.triedAlternatePort = true
+			const error = new Error('relay ICE ufrag invalid for wrtc fallback') as Error & { code?: string }
+			error.code = 'ice-ufrag-invalid'
+			throw error
+		}
+
 		const wrtcModule = await this._loadWrtc()
 		const { RTCPeerConnection } = wrtcModule
 		if (typeof RTCPeerConnection !== 'function') {
