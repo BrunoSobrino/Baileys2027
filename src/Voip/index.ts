@@ -544,6 +544,16 @@ export class ActiveCall extends EventEmitter {
 
 		this._ended = true
 		this._clearIdleTimer()
+		// Sin esto el feeder seguía emitiendo silencio (y su timer
+		// vivo) tras colgar, terminara la llamada como terminara.
+		try {
+			this._feeder?.stop()
+		} catch {}
+
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
+
 		if (this._endTimer) {
 			clearTimeout(this._endTimer)
 			this._endTimer = null
