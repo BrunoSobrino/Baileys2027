@@ -409,7 +409,17 @@ export const dtlsAeadEncrypt = (
 	return concat([explicit, ciphertext, cipher.getAuthTag()])
 }
 
-/** Descifra un fragmento AEAD; `null` si la autenticación falla. */
+/**
+ * Descifra un fragmento AEAD; `null` si la autenticación falla.
+ *
+ * El nonce se arma con el nonce explícito transmitido en el fragmento
+ * (RFC 5288 §3), no reconstruido desde epoch||seq del header: el relay
+ * no usa epoch||seq como nonce explícito, y exigir esa igualdad
+ * rechazaba su Finished cifrado sin descifrar (en vivo 2026-12-21:
+ * CCS recibido, decryptFailed 1, finishedIn 0, pese a que el relay sí
+ * aceptó nuestro Finished con las mismas claves de escritura). El AAD
+ * sí usa epoch/seq del header, y el anti-replay va por header seq.
+ */
 export const dtlsAeadDecrypt = (
 	key: Buffer,
 	iv: Buffer,
@@ -424,14 +434,10 @@ export const dtlsAeadDecrypt = (
 	}
 
 	const explicit = fragment.subarray(0, 8)
-	if (u16(explicit, 0) !== epoch || explicit.readUIntBE(2, 6) !== seq) {
-		return null
-	}
-
 	const ciphertext = fragment.subarray(8, fragment.length - 16)
 	const tag = fragment.subarray(fragment.length - 16)
 	try {
-		const decipher = createDecipheriv('aes-128-gcm', key, aeadNonce(iv, epoch, seq))
+		const decipher = createDecipheriv('aes-128-gcm', key, concat([iv.subarray(0, 4), explicit]))
 		decipher.setAAD(aeadAdditionalData(epoch, seq, type, ciphertext.length))
 		decipher.setAuthTag(tag)
 		return concat([decipher.update(ciphertext), decipher.final()])
@@ -1019,6 +1025,7 @@ export class ManualRelayConnection {
 		replayDropped: 0,
 		decryptFailed: 0,
 		decryptOk: 0,
+		explicitNonceDiffers: 0,
 		finishedIn: 0,
 		duplicateHandshake: 0,
 		flightRetransmits: 0
@@ -1421,6 +1428,13 @@ export class ManualRelayConnection {
 			this._diag.replayDropped += 1
 			this._drop(1)
 			return
+		}
+
+		if (
+			record.fragment.length >= 8 &&
+			(u16(record.fragment, 0) !== record.epoch || record.fragment.readUIntBE(2, 6) !== record.seq)
+		) {
+			this._diag.explicitNonceDiffers += 1
 		}
 
 		const plaintext = dtlsAeadDecrypt(

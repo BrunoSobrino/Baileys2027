@@ -1,4 +1,4 @@
-import { createCipheriv, verify as cryptoVerify, X509Certificate } from 'node:crypto'
+import { createCipheriv, createHash, verify as cryptoVerify, X509Certificate } from 'node:crypto'
 import {
 	buildHandshakeMessage,
 	buildSctpPacket,
@@ -106,6 +106,39 @@ describe('DTLS AEAD AES-128-GCM (RFC 5288)', () => {
 		const encrypted = dtlsAeadEncrypt(key, iv, epoch, seq, 23, plaintext)
 		expect(encrypted.equals(expected)).toBe(true)
 		expect(dtlsAeadDecrypt(key, iv, epoch, seq, 23, encrypted)?.toString()).toBe('hello relay')
+	})
+
+	it('decrypts a server Finished whose explicit nonce is not epoch||seq', () => {
+		// Captura independiente con claves conocidas: key block y
+		// verify_data derivados como RFC 5246, cifrado con crypto directo
+		// y nonce explícito arbitrario (el relay no usa epoch||seq).
+		const masterSecret = Buffer.from(Array.from({ length: 48 }, (_, i) => 0xa0 + i))
+		const clientRandom = Buffer.alloc(32, 0x11)
+		const serverRandom = Buffer.alloc(32, 0x22)
+		const keyBlock = dtlsPrf(masterSecret, 'key expansion', Buffer.concat([serverRandom, clientRandom]), 40)
+		const serverWriteKey = keyBlock.subarray(16, 32)
+		const serverWriteIv = keyBlock.subarray(36, 40)
+		const transcriptHash = createHash('sha256').update('transcript').digest()
+		const verifyData = dtlsPrf(masterSecret, 'server finished', transcriptHash, 12)
+		const finished = buildHandshakeMessage(20, 5, verifyData)
+
+		const epoch = 1
+		const seq = 0
+		const explicit = Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04])
+		const aad = Buffer.alloc(13)
+		aad.writeUInt16BE(epoch, 0)
+		aad.writeUIntBE(seq, 2, 6)
+		aad[8] = 22
+		aad.writeUInt16BE(0xfefd, 9)
+		aad.writeUInt16BE(finished.length, 11)
+		const cipher = createCipheriv('aes-128-gcm', serverWriteKey, Buffer.concat([serverWriteIv, explicit]))
+		cipher.setAAD(aad)
+		const fragment = Buffer.concat([explicit, cipher.update(finished), cipher.final(), cipher.getAuthTag()])
+
+		const plaintext = dtlsAeadDecrypt(serverWriteKey, serverWriteIv, epoch, seq, 22, fragment)
+		expect(plaintext?.equals(finished)).toBe(true)
+		// La clave de escritura del cliente no debe descifrarlo.
+		expect(dtlsAeadDecrypt(keyBlock.subarray(0, 16), keyBlock.subarray(32, 36), epoch, seq, 22, fragment)).toBeNull()
 	})
 
 	it('rejects tampered ciphertext, wrong seq and truncations', () => {
