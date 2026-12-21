@@ -333,7 +333,7 @@ const summarizeAttrValues = (attrs: Record<string, unknown> | undefined): Record
 		const text = String(value ?? '')
 		// Solo valores cortos y sin forma de identificador: el resto va
 		// como longitud, nunca el valor (JIDs, tokens, candidatos).
-		summary[key] = /^[a-zA-Z0-9_.-]{1,16}$/.test(text) && !/^\d{7,}$/.test(text) ? text : `<len:${text.length}>`
+		summary[key] = /^[a-z][a-z0-9_-]{0,15}$/.test(text) || /^\d{1,6}$/.test(text) ? text : `<len:${text.length}>`
 	}
 
 	return summary
@@ -1110,7 +1110,7 @@ export class SignalingBridge {
 					type: ackNode?.attrs?.type ?? null,
 					...(String(ackNode?.attrs?.error ?? '') === '412'
 						? {
-								hint: '412 precondition: el servidor rechazo el offer ligero (chat de voz); revisar attrs del offer, group_info/user y subconjunto de participantes en el log OFFER OUT'
+								hint: '412 precondition: offer ligero rechazado; revisar attrs/group_info del OFFER OUT'
 							}
 						: {})
 				})
