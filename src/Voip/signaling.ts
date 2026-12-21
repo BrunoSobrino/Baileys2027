@@ -394,7 +394,7 @@ export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, u
 				const userAttrValues: Record<string, string[]> = {}
 				for (const user of users) {
 					for (const [key, value] of Object.entries(summarizeAttrValues(user.attrs))) {
-						const values = (userAttrValues[key] ??= [])
+						const values = userAttrValues[key] ?? (userAttrValues[key] = [])
 						if (!values.includes(value) && values.length < 8) {
 							values.push(value)
 						}
