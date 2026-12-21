@@ -339,6 +339,21 @@ const summarizeAttrValues = (attrs: Record<string, unknown> | undefined): Record
 	return summary
 }
 
+const summarizeGroupInfoUsers = (groupInfo: VoipNodeLike): Record<string, unknown> => {
+	const users = voipNodeChildren(groupInfo).filter(entry => entry.tag === 'user')
+	const userAttrValues: Record<string, string[]> = {}
+	for (const user of users) {
+		for (const [key, value] of Object.entries(summarizeAttrValues(user.attrs))) {
+			const values = userAttrValues[key] ?? (userAttrValues[key] = [])
+			if (!values.includes(value) && values.length < 8) {
+				values.push(value)
+			}
+		}
+	}
+
+	return { count: users.length, attrKeys: Object.keys(userAttrValues), attrs: userAttrValues }
+}
+
 const countCandidateTypes = (node: VoipNodeLike, counts: Record<string, number>): void => {
 	const typ = String(node.attrs?.typ ?? node.attrs?.type ?? '').toLowerCase()
 	if (node.tag === 'candidate' || typ === 'relay' || typ === 'host' || typ === 'srflx') {
@@ -390,22 +405,7 @@ export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, u
 				contentLength: typeof child.content === 'string' ? child.content.length : voipNodeChildren(child).length
 			}
 			if (tag === 'group_info') {
-				const users = voipNodeChildren(child).filter(entry => entry.tag === 'user')
-				const userAttrValues: Record<string, string[]> = {}
-				for (const user of users) {
-					for (const [key, value] of Object.entries(summarizeAttrValues(user.attrs))) {
-						const values = userAttrValues[key] ?? (userAttrValues[key] = [])
-						if (!values.includes(value) && values.length < 8) {
-							values.push(value)
-						}
-					}
-				}
-
-				entry.users = {
-					count: users.length,
-					attrKeys: Object.keys(userAttrValues),
-					attrs: userAttrValues
-				}
+				entry.users = summarizeGroupInfoUsers(child)
 			}
 
 			summary[tag] = entry
