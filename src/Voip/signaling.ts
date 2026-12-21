@@ -373,6 +373,7 @@ export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, u
 	const summary: Record<string, unknown> = {
 		tag: node.tag,
 		attrKeys: Object.keys(node.attrs ?? {}),
+		attrs: summarizeAttrValues(node.attrs),
 		childTags: children.map(child => child.tag),
 		children: children.length
 	}
@@ -383,11 +384,31 @@ export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, u
 	for (const tag of ['group_info', 'silence']) {
 		const child = children.find(entry => entry.tag === tag)
 		if (child) {
-			summary[tag] = {
+			const entry: Record<string, unknown> = {
 				attrs: summarizeAttrValues(child.attrs),
 				childTags: voipNodeChildren(child).map(entry => entry.tag),
 				contentLength: typeof child.content === 'string' ? child.content.length : voipNodeChildren(child).length
 			}
+			if (tag === 'group_info') {
+				const users = voipNodeChildren(child).filter(entry => entry.tag === 'user')
+				const userAttrValues: Record<string, string[]> = {}
+				for (const user of users) {
+					for (const [key, value] of Object.entries(summarizeAttrValues(user.attrs))) {
+						const values = (userAttrValues[key] ??= [])
+						if (!values.includes(value) && values.length < 8) {
+							values.push(value)
+						}
+					}
+				}
+
+				entry.users = {
+					count: users.length,
+					attrKeys: Object.keys(userAttrValues),
+					attrs: userAttrValues
+				}
+			}
+
+			summary[tag] = entry
 		}
 	}
 
@@ -1086,7 +1107,12 @@ export class SignalingBridge {
 					tag: signalingTag,
 					toServer: jidServerOf(routeTo),
 					error: ackNode?.attrs?.error ?? null,
-					type: ackNode?.attrs?.type ?? null
+					type: ackNode?.attrs?.type ?? null,
+					...(String(ackNode?.attrs?.error ?? '') === '412'
+						? {
+								hint: '412 precondition: el servidor rechazo el offer ligero (chat de voz); revisar attrs del offer, group_info/user y subconjunto de participantes en el log OFFER OUT'
+							}
+						: {})
 				})
 				if (!ackNode || !this._voip) {
 					return
