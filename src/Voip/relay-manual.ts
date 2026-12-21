@@ -1000,6 +1000,29 @@ export class ManualRelayConnection {
 	private _dtlsEstablished = false
 	private _clientFlightSent = false
 	private _serverFlightSent = false
+	private _pendingFinished: DtlsHandshakeMessage | null = null
+	// Conteos de diagnóstico del handshake (sin IPs/JIDs/tokens): se
+	// loguean al fallar para distinguir silencio del relay, origen
+	// distinto, CCS/Finished que no llega o que no descifra.
+	private _diag = {
+		datagramsIn: 0,
+		wrongSource: 0,
+		stunIn: 0,
+		unparseable: 0,
+		recordsEpoch0: 0,
+		recordsEpoch1: 0,
+		handshakeIn: 0,
+		ccsIn: 0,
+		alertIn: 0,
+		appDataIn: 0,
+		epoch1NoKey: 0,
+		replayDropped: 0,
+		decryptFailed: 0,
+		decryptOk: 0,
+		finishedIn: 0,
+		duplicateHandshake: 0,
+		flightRetransmits: 0
+	}
 
 	// SCTP
 	private _sctpState: 'idle' | 'cookie-wait' | 'cookie-echoed' | 'await-cookie-echo' | 'established' = 'idle'
@@ -1161,6 +1184,20 @@ export class ManualRelayConnection {
 
 		this._cleanup()
 		this._log('[MANUAL RELAY FAILED]', { code })
+		this._log('[MANUAL RELAY DIAG]', {
+			code,
+			role: this._options.role,
+			stage: this._dtlsEstablished
+				? 'dtls-open'
+				: this._clientFlightSent
+					? 'client-flight-sent'
+					: this._serverRandom
+						? 'server-hello'
+						: this._cookie
+							? 'hello-verify'
+							: 'client-hello',
+			...this._diag
+		})
 		this._setState('failed', code)
 		this._connectReject?.(new ManualRelayError(code))
 		this._connectResolve = null
@@ -1302,12 +1339,15 @@ export class ManualRelayConnection {
 			this._peerLocked = true
 		} else if (sourceHost !== this._peerHost || rinfo.port !== this._peerPort) {
 			// Origen distinto al relay esperado: descartar sin responder.
+			this._diag.wrongSource += 1
 			this._drop(1)
 			return
 		}
 
 		this._lastInboundAt = Date.now()
+		this._diag.datagramsIn += 1
 		if (isStunDatagram(datagram)) {
+			this._diag.stunIn += 1
 			// STUN crudo del relay: al WASM tal cual, sin responderlo aquí.
 			this._stats.receivedPackets += 1
 			this._stats.receivedBytes += datagram.length
@@ -1317,6 +1357,7 @@ export class ManualRelayConnection {
 
 		const records = parseDtlsRecords(datagram)
 		if (!records) {
+			this._diag.unparseable += 1
 			this._drop(1)
 			return
 		}
@@ -1331,15 +1372,29 @@ export class ManualRelayConnection {
 
 	private _handleRecord(record: DtlsRecord): void {
 		if (record.epoch === 0) {
+			this._diag.recordsEpoch0 += 1
+			if (record.type === RecordType.Handshake) this._diag.handshakeIn += 1
+			else if (record.type === RecordType.ChangeCipherSpec) this._diag.ccsIn += 1
+			else if (record.type === RecordType.Alert) this._diag.alertIn += 1
+			else if (record.type === RecordType.ApplicationData) this._diag.appDataIn += 1
 			if (record.type === RecordType.Handshake) {
 				this._handleHandshakeFragment(record.fragment)
 			} else if (record.type === RecordType.ChangeCipherSpec) {
 				if (record.fragment.length === 1 && u8(record.fragment, 0) === 1) {
-					if (this._receivedChangeCipherSpec && this._dtlsEstablished && this._options.role === 'server') {
+					if (
+						this._receivedChangeCipherSpec &&
+						((this._dtlsEstablished && this._options.role === 'server') ||
+							(!this._dtlsEstablished && this._clientFlightSent))
+					) {
 						this._resendLastFlightThrottled()
 					}
 
 					this._receivedChangeCipherSpec = true
+					if (this._pendingFinished) {
+						const pending = this._pendingFinished
+						this._pendingFinished = null
+						this._handleFinished(pending)
+					}
 				} else {
 					this._drop(1)
 				}
@@ -1352,12 +1407,18 @@ export class ManualRelayConnection {
 			return
 		}
 
+		this._diag.recordsEpoch1 += 1
+		if (record.type === RecordType.Handshake) this._diag.handshakeIn += 1
+		else if (record.type === RecordType.Alert) this._diag.alertIn += 1
+		else if (record.type === RecordType.ApplicationData) this._diag.appDataIn += 1
 		if (record.epoch !== 1 || !this._readKey || !this._readIv) {
+			this._diag.epoch1NoKey += 1
 			this._drop(1)
 			return
 		}
 
 		if (!this._replayWindow.check(record.seq)) {
+			this._diag.replayDropped += 1
 			this._drop(1)
 			return
 		}
@@ -1371,10 +1432,12 @@ export class ManualRelayConnection {
 			record.fragment
 		)
 		if (!plaintext) {
+			this._diag.decryptFailed += 1
 			this._drop(1)
 			return
 		}
 
+		this._diag.decryptOk += 1
 		this._replayWindow.commit(record.seq)
 		if (record.type === RecordType.ApplicationData) {
 			if (!this._dtlsEstablished) {
@@ -1496,6 +1559,7 @@ export class ManualRelayConnection {
 				return
 			}
 
+			this._diag.flightRetransmits += 1
 			for (const datagram of this._lastFlight) {
 				this._sendDatagram(datagram)
 			}
@@ -1584,6 +1648,7 @@ export class ManualRelayConnection {
 
 			if (this._processedHandshakeSeqs.has(complete.seq)) {
 				// Retransmisión del vuelo del par: reenviar el nuestro.
+				this._diag.duplicateHandshake += 1
 				this._resendLastFlightThrottled()
 				continue
 			}
@@ -2199,8 +2264,16 @@ export class ManualRelayConnection {
 	}
 
 	private _handleFinished(message: DtlsHandshakeMessage): void {
-		if (!this._receivedChangeCipherSpec || !this._masterSecret) {
+		this._diag.finishedIn += 1
+		if (!this._masterSecret) {
 			this._fail('unexpected-finished')
+			return
+		}
+
+		if (!this._receivedChangeCipherSpec) {
+			// Finished cifrado llegó antes que su CCS (reorden UDP): se
+			// procesa al llegar el CCS en vez de fallar el handshake.
+			this._pendingFinished = message
 			return
 		}
 

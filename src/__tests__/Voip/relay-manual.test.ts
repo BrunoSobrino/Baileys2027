@@ -432,6 +432,7 @@ describe('manual relay loopback (DTLS client + server, SCTP)', () => {
 			localPort: () => 5001,
 			setMessageHandler: () => {}
 		}
+		const logs: unknown[][] = []
 		const client = new ManualRelayConnection({
 			host: '127.0.0.1',
 			port: 5002,
@@ -439,10 +440,19 @@ describe('manual relay loopback (DTLS client + server, SCTP)', () => {
 			expectedFingerprint: null,
 			handshakeTimeoutMs: 1000,
 			datagramTransport: silent,
+			logger: (...args: unknown[]) => logs.push(args),
 			onMessage: () => {}
 		})
 		await expect(client.connect()).rejects.toMatchObject({ code: 'handshake-timeout' })
 		expect(client.state).toBe('failed')
+		const diag = logs.find(args => args[0] === '[MANUAL RELAY DIAG]')?.[1] as Record<string, unknown>
+		expect(diag).toMatchObject({
+			code: 'handshake-timeout',
+			stage: 'client-hello',
+			datagramsIn: 0,
+			ccsIn: 0,
+			finishedIn: 0
+		})
 	})
 })
 
