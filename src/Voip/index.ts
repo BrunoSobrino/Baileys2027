@@ -27,7 +27,7 @@ import { EventEmitter } from 'node:events'
 import { jidDecode } from '../WABinary/jid-utils.js'
 import { AudioFeeder } from './audio-feeder.js'
 import { RelayRtcTransport } from './relay-transport.js'
-import { SignalingBridge } from './signaling.js'
+import { sanitizeVoipPeerDeviceList, SignalingBridge } from './signaling.js'
 import type { CallStateValue } from './types.js'
 import { CallState } from './types.js'
 import { VIDEO_FORMAT_I420, VideoFeeder } from './video-feeder.js'
@@ -98,6 +98,68 @@ export const buildGroupCallParticipantArrays = (
 		return decoded ? `${decoded.user}:0@${decoded.server}` : member.lid
 	})
 })
+
+/**
+ * Espera máxima del TC token al llamar. `ensureTcToken` revisa primero la
+ * caché: un peer conocido devuelve al instante y esta espera no se nota.
+ * Solo un peer nuevo sin token espera, y 1,5 s no alcanzaba para que el
+ * token llegara: la llamada arrancaba vacía y el motor la rechazaba antes
+ * del offer (status 70008). 8 s cubre la ida y vuelta del IQ de privacidad.
+ */
+export const VOIP_TC_TOKEN_WAIT_MS = 8000
+
+export const waitForVoipTcToken = async (
+	ensure: Promise<Buffer | null | undefined>,
+	timeoutMs: number = VOIP_TC_TOKEN_WAIT_MS
+): Promise<Buffer | null> => {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		return await Promise.race([
+			ensure.then(token => (token?.length ? token : null)),
+			new Promise<null>(resolve => {
+				timer = setTimeout(() => resolve(null), timeoutMs)
+			})
+		])
+	} finally {
+		if (timer) {
+			clearTimeout(timer)
+		}
+	}
+}
+
+export interface VoipStartCallError extends Error {
+	status: number
+	hasTcToken: boolean
+	deviceCount: number
+}
+
+/**
+ * Error claro y enmascarado cuando el motor rechaza `startVoipCall` de forma
+ * síncrona (antes del offer, sin timbre). Sin números, JIDs ni tokens: solo
+ * status, si había TC token y cuántos dispositivos iban en la lista.
+ */
+export const buildVoipStartCallError = (
+	status: number,
+	opts: { hasTcToken: boolean; deviceCount: number; tcTokenWaitMs?: number }
+): VoipStartCallError => {
+	const waitSeconds = Math.round((opts.tcTokenWaitMs ?? VOIP_TC_TOKEN_WAIT_MS) / 1000)
+	const cause =
+		status === 70008 && !opts.hasTcToken
+			? `causa probable: peer nuevo sin TC token (se esperó ${waitSeconds} s y no llegó); ` +
+				'manda primero un mensaje a ese contacto y reintenta la llamada'
+			: status === 70008
+				? 'causa probable: lista de dispositivos/LID del peer no aceptada o una llamada ' +
+					'anterior aún viva en el motor; cuelga la anterior y reintenta'
+				: 'el motor rechazó el arranque de la llamada'
+	const err = new Error(
+		`startCall rechazado antes del offer (status ${status}, dispositivos=${opts.deviceCount}, ` +
+			`conTcToken=${opts.hasTcToken ? 'sí' : 'no'}): ${cause}`
+	) as VoipStartCallError
+	err.status = status
+	err.hasTcToken = opts.hasTcToken
+	err.deviceCount = opts.deviceCount
+	return err
+}
 
 /**
  * El motor emite Idle (0) como estado inicial antes de Calling. Tratar ese
@@ -615,9 +677,7 @@ export class VoipClient {
 		const audioSource = opts.audioSource ?? 'silence'
 		const peerLid = await this._signaling.resolveLid(targetPnJid)
 		if (!peerLid) {
-			throw new Error(
-				`Tidak bisa resolve LID untuk ${targetPnJid}. Pastikan target valid dan sudah tersimpan mapping LID/PN atau USync LID bisa diakses.`
-			)
+			throw new Error('No se pudo resolver el LID del peer: revisa que el número sea válido y tenga WhatsApp.')
 		}
 
 		const peerJid = peerLid
@@ -637,7 +697,12 @@ export class VoipClient {
 			this._log('[RTC DISCOVER DEVICES ERROR]', err?.message || err)
 		}
 
-		const deviceList = peerDeviceJids.length ? peerDeviceJids : [toBareJid(peerLid) as string]
+		// Solo dispositivos del propio LID: uno ajeno o raro hacía que el motor
+		// rechazara antes del offer (70008). Sin válidos, fallback al :0.
+		const sanitizedDevices = sanitizeVoipPeerDeviceList(peerLid, peerDeviceJids, jidDecode)
+		const deviceList = sanitizedDevices.length
+			? sanitizedDevices
+			: sanitizeVoipPeerDeviceList(peerLid, [peerLid], jidDecode)
 		try {
 			await this._signaling.ensureSessionsForPeers(deviceList)
 		} catch (err: any) {
@@ -650,19 +715,20 @@ export class VoipClient {
 			this._signaling.issueTcToken(peerLid).catch((err: any) => {
 				this._log('[RTC ISSUE TC TOKEN ASYNC ERROR]', err?.message || err)
 			})
-			tcToken = await Promise.race([
+			// Con caché devuelve al instante; sin token (peer nuevo) espera
+			// hasta VOIP_TC_TOKEN_WAIT_MS en vez de arrancar vacío a los 1,5 s.
+			tcToken = await waitForVoipTcToken(
 				this._signaling.ensureTcToken(peerLid, targetPnJid).catch((err: any) => {
 					this._log('[RTC ENSURE TC TOKEN ERROR]', err?.message || err)
 					return null
-				}),
-				new Promise<null>(resolve => setTimeout(() => resolve(null), 1500))
-			])
+				})
+			)
 		} catch (err: any) {
 			this._log('[RTC TC TOKEN FAST PATH ERROR]', err?.message || err)
 		}
 
 		if (!tcToken?.length) {
-			this._log('[RTC TC TOKEN WARNING] TC token kosong, lanjut startCall dengan token kosong.')
+			this._log(`[RTC TC TOKEN WARNING] sin TC token tras esperar ${VOIP_TC_TOKEN_WAIT_MS} ms; startCall va sin token.`)
 			tcToken = undefined
 		}
 
@@ -725,7 +791,10 @@ export class VoipClient {
 				this._log('[RTC START CALL RESULT RETRY]', startResult)
 
 				if (startResult !== 0 && startResult !== undefined && startResult !== null) {
-					throw new Error(`startCall failed with status ${startResult}`)
+					throw buildVoipStartCallError(Number(startResult), {
+						hasTcToken: !!tcToken,
+						deviceCount: deviceList.length
+					})
 				}
 			}
 		} catch (err) {

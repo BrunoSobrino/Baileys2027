@@ -144,6 +144,54 @@ export const toVoipCallDeviceJid = (jid: string, jidDecode: JidDecodeFn): string
 	return `${decoded.user}:${decoded.device}@${server}`
 }
 
+const VOIP_USER_SERVERS = new Set(['lid', 'hosted.lid', 's.whatsapp.net', 'hosted', 'c.us'])
+
+const normalizeVoipUserServer = (server: string | undefined): string =>
+	server === 'c.us' ? 's.whatsapp.net' : (server ?? '')
+
+/**
+ * Lista de dispositivos válida para `startVoipCall`: solo dispositivos del
+ * mismo usuario y servidor que el peer (una llamada 1:1 va por LID, así que
+ * un dispositivo PN u otro usuario no entra), usuario numérico y dispositivo
+ * entero. Antes cualquier JID descubierto se forzaba a `@lid`/`@s.whatsapp.net`
+ * tal cual: un dispositivo ajeno o raro quedaba como LID inventado y el motor
+ * rechazaba la llamada antes del offer (status 70008). El dispositivo 0 va
+ * primero, como en la ruta que ya conecta; tope de 5, como antes.
+ * Sin candidatos válidos devuelve [] y el caller decide el fallback `:0`.
+ */
+export const sanitizeVoipPeerDeviceList = (peerJid: string, deviceJids: string[], jidDecode: JidDecodeFn): string[] => {
+	const peer = jidDecode(String(peerJid ?? '').trim())
+	const peerServer = normalizeVoipUserServer(peer?.server)
+	if (!peer?.user || !/^\d+$/.test(peer.user) || !VOIP_USER_SERVERS.has(peerServer)) {
+		return []
+	}
+
+	const result = new Set<string>()
+	for (const jid of deviceJids ?? []) {
+		const value = String(jid ?? '').trim()
+		if (!value) {
+			continue
+		}
+
+		const decoded = jidDecode(value)
+		if (!decoded?.user || decoded.user !== peer.user || normalizeVoipUserServer(decoded.server) !== peerServer) {
+			continue
+		}
+
+		const device = decoded.device
+		if (device !== undefined && device !== null && (!Number.isInteger(device) || device < 0 || device > 999)) {
+			continue
+		}
+
+		result.add(`${peer.user}:0@${peerServer}`)
+		if (device !== undefined && device !== null) {
+			result.add(`${peer.user}:${device}@${peerServer}`)
+		}
+	}
+
+	return [...result].slice(0, 5)
+}
+
 const hasConcreteDevice = (jid: string, jidDecode: JidDecodeFn): boolean => {
 	const decoded = jidDecode(jid)
 	return !!decoded?.user && decoded.device !== null && decoded.device !== undefined
@@ -482,21 +530,11 @@ export class SignalingBridge {
 		}
 
 		const waiter = this._waitForTcToken(userJid, TC_TOKEN_REQUEST_TIMEOUT_MS)
+		// Sin volcar la respuesta: trae JIDs y el token. Solo el conteo.
 		const logResponse = (label: string, response: unknown): void => {
-			this._log(
-				`[RTC TC TOKEN RESPONSE:${label}]`,
-				JSON.stringify(
-					response,
-					(key, value) => {
-						if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
-							return `<buffer:${value.length}>`
-						}
-
-						return value
-					},
-					2
-				)
-			)
+			this._log(`[RTC TC TOKEN RESPONSE:${label}]`, {
+				tokens: this._findTcTokenNodes(response).length
+			})
 		}
 
 		const tryReadResponse = async (label: string, response: unknown): Promise<Buffer | null> => {
@@ -641,7 +679,11 @@ export class SignalingBridge {
 			return [bareJid]
 		}
 
-		const server = bareJid.endsWith('@lid') ? 'lid' : 's.whatsapp.net'
+		const server = normalizeVoipUserServer(decoded.server)
+		if (!VOIP_USER_SERVERS.has(server) || !/^\d+$/.test(decoded.user)) {
+			return [bareJid]
+		}
+
 		const attempts: Array<[string, boolean, boolean]> = [
 			[bareJid, false, false],
 			[bareJid, true, false],
@@ -674,9 +716,9 @@ export class SignalingBridge {
 					}
 				}
 
-				const list = this._normalizeStartCallPeerList(jids)
+				const list = this._normalizeStartCallPeerList(bareJid, jids)
 				if (list.length) {
-					this._log('[RTC DEVICES]', { peerJid: bareJid, list })
+					this._log('[RTC DEVICES]', { peerServer: server, devices: list.length })
 					return list
 				}
 			} catch (err: any) {
@@ -685,7 +727,7 @@ export class SignalingBridge {
 		}
 
 		const fallback = [`${decoded.user}:0@${server}`]
-		this._log('[RTC DEVICES FALLBACK]', { peerJid: bareJid, fallback })
+		this._log('[RTC DEVICES FALLBACK]', { peerServer: server, devices: fallback.length })
 		return fallback
 	}
 
@@ -1485,30 +1527,8 @@ export class SignalingBridge {
 		]
 	}
 
-	private _normalizeStartCallPeerList(jids: string[]): string[] {
-		const baileys = this._requireBaileys()
-		const { jidDecode } = baileys
-		const result = new Set<string>()
-		for (const jid of jids) {
-			const value = String(jid || '').trim()
-			if (!value) {
-				continue
-			}
-
-			const decoded = jidDecode(value)
-			if (!decoded?.user) {
-				result.add(value)
-				continue
-			}
-
-			const server = value.endsWith('@lid') ? 'lid' : 's.whatsapp.net'
-			result.add(`${decoded.user}:0@${server}`)
-			if (decoded.device !== undefined && decoded.device !== null) {
-				result.add(`${decoded.user}:${decoded.device}@${server}`)
-			}
-		}
-
-		return [...result].slice(0, 5)
+	private _normalizeStartCallPeerList(peerJid: string, jids: string[]): string[] {
+		return sanitizeVoipPeerDeviceList(peerJid, jids, this._requireBaileys().jidDecode)
 	}
 
 	private _findTcTokenNodes(node: unknown): BinaryNode[] {
