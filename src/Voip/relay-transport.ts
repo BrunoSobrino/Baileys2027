@@ -1,10 +1,18 @@
 /**
  * src/Voip/relay-transport.ts
  *
- * Transporte UDP/RTC hacia los servidores relay de WhatsApp (puertos
- * 3478/3480). El motor WASM le entrega paquetes y este los lleva al relay
- * por un DataChannel WebRTC (`@roamhq/wrtc`); los paquetes entrantes
- * vuelven al motor por `onTransportMessage`.
+ * Transporte UDP hacia los servidores relay de WhatsApp (puertos
+ * 3478/3480). El motor WASM le entrega paquetes y este los lleva al relay;
+ * los paquetes entrantes vuelven al motor por `onTransportMessage`.
+ *
+ * Transporte primario: manual UDP + DTLS 1.2 + SCTP (`relay-manual.ts`),
+ * sin `@roamhq/wrtc` ni ICE: DTLS directo al puerto 3480 (el 3478
+ * anunciado se mapea a 3480) verificando la huella del relay. El
+ * DataChannel WebRTC (`@roamhq/wrtc`) queda como fallback si el handshake
+ * manual falla antes de abrir. Modo configurable con
+ * `CALL_RELAY_TRANSPORT`: `auto` (defecto, manual con fallback wrtc),
+ * `manual` (sin fallback) o `wrtc` (solo el camino anterior). Timeout del
+ * handshake manual: `CALL_RELAY_MANUAL_TIMEOUT_MS` (defecto 10000).
  *
  * Portado a TypeScript desde Elaina (`src/Voip/relay-transport.js`, MIT).
  * El stack VoIP se atribuye en el NOTICE.md de Elaina al proyecto
@@ -23,6 +31,7 @@
  */
 
 import { appendFileSync } from 'node:fs'
+import { ManualRelayConnection } from './relay-manual.js'
 
 const RELAY_PROTO_UDP = 0
 const FAUX_WEB_CLIENT_RELAY_PORT = 3478
@@ -37,6 +46,20 @@ const DISABLE_IPV6 = process.env.CALL_DISABLE_IPV6 !== '0'
 const RELAY_PORT_MODE = process.env.CALL_RELAY_PORT_MODE === 'web' ? 'web' : 'original'
 const USE_ORIGINAL_RELAY_PORTS = RELAY_PORT_MODE === 'original'
 
+/** Modo de transporte relay: manual primario, wrtc fallback, o forzado. */
+export type RelayTransportMode = 'auto' | 'manual' | 'wrtc'
+
+/** Resuelve el modo desde el valor de entorno/config (defecto `auto`). */
+export const resolveRelayTransportMode = (value: string | undefined): RelayTransportMode =>
+	value === 'manual' || value === 'wrtc' ? value : 'auto'
+
+const RELAY_TRANSPORT_MODE = resolveRelayTransportMode(process.env.CALL_RELAY_TRANSPORT)
+const MANUAL_HANDSHAKE_TIMEOUT_MS = Number(process.env.CALL_RELAY_MANUAL_TIMEOUT_MS) || 10000
+
+/** Puerto UDP directo del transporte manual: 3478 anunciado → 3480. */
+export const getManualRelayPort = (port: number): number =>
+	port === FAUX_WEB_CLIENT_RELAY_PORT ? TRUE_WEB_CLIENT_RELAY_PORT : port
+
 /** Huella DTLS fija que espera el relay de WhatsApp (ver origen). */
 const RELAY_DTLS_FINGERPRINT =
 	'F9:CA:0C:98:A3:CC:71:D6:42:CE:5A:E2:53:D2:15:20:D3:1B:BA:D8:57:A4:F0:AF:BE:0B:FB:F3:6B:0C:A0:68'
@@ -50,6 +73,10 @@ export interface RelayTransportConfig {
 	onIceRtt?: (rttMs: number, ip: string, port: number) => void
 	/** Logger enmascarado: solo estados y conteos, sin IPs ni tokens. */
 	logger?: (...args: any[]) => void
+	/** Modo de transporte; por defecto el de `CALL_RELAY_TRANSPORT`/`auto`. */
+	transportMode?: RelayTransportMode
+	/** Timeout del handshake manual antes de fallback/fallo visible. */
+	manualHandshakeTimeoutMs?: number
 }
 
 /** Un relay tal como lo describe la lista que entrega el motor. */
@@ -104,6 +131,8 @@ interface RelayConnection {
 	state: ConnectionState
 	peerConnection: any
 	dataChannel: any
+	manual: ManualRelayConnection | null
+	activeTransport: 'manual' | 'wrtc' | null
 	iceCandidate: string | null
 	packetBuffer: ArrayBuffer[]
 	bufferedBytes: number
@@ -311,6 +340,8 @@ export class RelayRtcTransport {
 			connectionState: connection.peerConnection?.connectionState ?? null,
 			iceGatheringState: connection.peerConnection?.iceGatheringState ?? null,
 			dataChannelState: connection.dataChannel?.readyState ?? null,
+			transport: connection.activeTransport,
+			manualState: connection.manual?.state ?? null,
 			relayPort: connection.info.port,
 			alternatePortTried: connection.triedAlternatePort,
 			localCandidateTypes: [...connection.iceCandidateTypes],
@@ -433,6 +464,7 @@ export class RelayRtcTransport {
 		const arrayBuffer = toArrayBuffer(packet)
 		if (
 			classifyRelayPacket(arrayBuffer) === 'stun_alloc' &&
+			connection.activeTransport === 'wrtc' &&
 			connection.state === 'open' &&
 			connection.sentMedia &&
 			Date.now() - connection.lastRxPacketTime > ICE_RESTART_IDLE_THRESHOLD_MS
@@ -444,7 +476,7 @@ export class RelayRtcTransport {
 			return packet.byteLength
 		}
 
-		if (connection.state === 'open' && connection.dataChannel?.readyState === 'open') {
+		if (this._isOpen(connection)) {
 			if (!this._sendBufferedPacket(connection, arrayBuffer)) {
 				connection.stats.droppedPackets += 1
 			}
@@ -483,6 +515,8 @@ export class RelayRtcTransport {
 			state: 'none',
 			peerConnection: null,
 			dataChannel: null,
+			manual: null,
+			activeTransport: null,
 			iceCandidate: null,
 			packetBuffer: [],
 			bufferedBytes: 0,
@@ -570,6 +604,12 @@ export class RelayRtcTransport {
 	 * el estado failed con candidatos y conteos queda registrado.
 	 */
 	private _retryAlternatePort(connection: RelayConnection): void {
+		// En modo manual no hay fallback: el puerto alternativo mapea al
+		// mismo endpoint manual (3478→3480), reintentar no aporta nada.
+		if ((this.config.transportMode ?? RELAY_TRANSPORT_MODE) === 'manual') {
+			return
+		}
+
 		if (connection.triedAlternatePort || connection.state === 'open') {
 			return
 		}
@@ -582,6 +622,75 @@ export class RelayRtcTransport {
 	}
 
 	private async _connect(connection: RelayConnection): Promise<void> {
+		const mode = this.config.transportMode ?? RELAY_TRANSPORT_MODE
+		// En el reintento por puerto alternativo el endpoint manual sería el
+		// mismo (3478→3480), así que ese reintento va directo a wrtc.
+		if (mode !== 'wrtc' && !connection.triedAlternatePort) {
+			try {
+				await this._connectManual(connection)
+				return
+			} catch (err: any) {
+				// Fallo visible y enmascarado: solo el código, sin endpoint.
+				this._log('[RTC RELAY MANUAL CONNECT ERROR]', {
+					errorCode: typeof err?.code === 'string' ? err.code : 'manual-connect-failed',
+					fallbackToWrtc: mode === 'auto',
+					edgerayDtlsActive: connection.info.enableEdgerayDtlsActiveMode
+				})
+				connection.manual?.close()
+				connection.manual = null
+				connection.activeTransport = null
+				if (mode === 'manual') {
+					throw err
+				}
+			}
+		}
+
+		await this._connectWrtc(connection)
+	}
+
+	/**
+	 * Transporte manual primario: UDP + DTLS 1.2 + SCTP directo al relay.
+	 * Rol DTLS servidor si el relay viene en modo activo
+	 * (`enableEdgerayDtlsActiveMode`); cliente en caso contrario. La huella
+	 * del certificado del relay se verifica contra la constante fija.
+	 */
+	private async _connectManual(connection: RelayConnection): Promise<void> {
+		connection.state = 'connecting'
+		let wasOpen = false
+		const manual = new ManualRelayConnection({
+			host: connection.info.ip,
+			port: getManualRelayPort(connection.info.port),
+			role: connection.info.enableEdgerayDtlsActiveMode ? 'server' : 'client',
+			expectedFingerprint: RELAY_DTLS_FINGERPRINT,
+			handshakeTimeoutMs: this.config.manualHandshakeTimeoutMs ?? MANUAL_HANDSHAKE_TIMEOUT_MS,
+			onMessage: data => this._handleIncomingPacket(connection, data),
+			// STUN crudo entrante: al WASM sin responderlo (lo genera él).
+			onStunMessage: data => this._handleIncomingPacket(connection, data),
+			onRtt: rttMs => this.config.onIceRtt?.(rttMs, connection.info.ip, connection.info.port),
+			onDropped: count => {
+				connection.stats.droppedPackets += count
+				this._totals.droppedPackets += count
+			},
+			onStateChange: (state, code) => {
+				if (wasOpen && (state === 'failed' || state === 'closed')) {
+					connection.state = state === 'failed' ? 'failed' : 'closed'
+					this._log('[RTC RELAY MANUAL CLOSED]', { state, code: code ?? null })
+					this._logState(connection)
+				}
+			},
+			logger: (...args: unknown[]) => this._log(...args)
+		})
+		connection.manual = manual
+		connection.activeTransport = 'manual'
+		await manual.connect()
+		wasOpen = true
+		connection.state = 'open'
+		connection.isReconnecting = false
+		this._logState(connection)
+		this._flushBufferedPackets(connection)
+	}
+
+	private async _connectWrtc(connection: RelayConnection): Promise<void> {
 		const wrtcModule = await this._loadWrtc()
 		const { RTCPeerConnection } = wrtcModule
 		if (typeof RTCPeerConnection !== 'function') {
@@ -603,6 +712,7 @@ export class RelayRtcTransport {
 		dc.binaryType = 'arraybuffer'
 		dc.onopen = () => {
 			connection.state = 'open'
+			connection.activeTransport = 'wrtc'
 			connection.isReconnecting = false
 			if (connection.connectionTimeout) {
 				clearTimeout(connection.connectionTimeout)
@@ -713,6 +823,7 @@ export class RelayRtcTransport {
 			dc.binaryType = 'arraybuffer'
 			dc.onopen = () => {
 				connection.state = 'open'
+				connection.activeTransport = 'wrtc'
 				connection.isReconnecting = false
 				this._logState(connection)
 				this._flushBufferedPackets(connection)
@@ -815,11 +926,7 @@ export class RelayRtcTransport {
 	}
 
 	private _flushBufferedPackets(connection: RelayConnection): void {
-		while (
-			connection.state === 'open' &&
-			connection.dataChannel?.readyState === 'open' &&
-			connection.packetBuffer.length > 0
-		) {
+		while (this._isOpen(connection) && connection.packetBuffer.length > 0) {
 			const packet = shiftPacket(connection)
 			if (!packet) {
 				break
@@ -832,9 +939,25 @@ export class RelayRtcTransport {
 		}
 	}
 
+	private _isOpen(connection: RelayConnection): boolean {
+		if (connection.state !== 'open') {
+			return false
+		}
+
+		return connection.activeTransport === 'manual'
+			? connection.manual?.state === 'open'
+			: connection.dataChannel?.readyState === 'open'
+	}
+
 	private _sendBufferedPacket(connection: RelayConnection, packet: ArrayBuffer): boolean {
 		try {
-			connection.dataChannel?.send(packet)
+			if (connection.activeTransport === 'manual') {
+				if (!connection.manual?.send(new Uint8Array(packet))) {
+					return false
+				}
+			} else {
+				connection.dataChannel?.send(packet)
+			}
 			if (classifyRelayPacket(packet) === 'non_stun') {
 				connection.hasNonStunPacketSent = true
 				connection.sentMedia = true
@@ -948,6 +1071,15 @@ export class RelayRtcTransport {
 
 	private _closePeerObjects(connection: RelayConnection): void {
 		this._stopIceRttPolling(connection)
+		try {
+			connection.manual?.close()
+		} catch {}
+
+		connection.manual = null
+		if (connection.activeTransport === 'manual') {
+			connection.activeTransport = null
+		}
+
 		try {
 			connection.dataChannel?.close?.()
 		} catch {}
