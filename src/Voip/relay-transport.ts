@@ -958,6 +958,7 @@ export class RelayRtcTransport {
 			} else {
 				connection.dataChannel?.send(packet)
 			}
+
 			if (classifyRelayPacket(packet) === 'non_stun') {
 				connection.hasNonStunPacketSent = true
 				connection.sentMedia = true

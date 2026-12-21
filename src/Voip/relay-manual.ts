@@ -47,12 +47,12 @@ import {
 	createPublicKey,
 	diffieHellman,
 	generateKeyPairSync,
+	type KeyObject,
 	randomBytes,
 	sign as cryptoSign,
 	timingSafeEqual,
 	verify as cryptoVerify,
-	X509Certificate,
-	type KeyObject
+	X509Certificate
 } from 'node:crypto'
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 
@@ -207,12 +207,6 @@ const writeU16 = (value: number): Buffer => {
 const writeU24 = (value: number): Buffer => {
 	const buf = Buffer.alloc(3)
 	buf.writeUIntBE(value & 0xffffff, 0, 3)
-	return buf
-}
-
-const writeU32 = (value: number): Buffer => {
-	const buf = Buffer.alloc(4)
-	buf.writeUInt32BE(value >>> 0, 0)
 	return buf
 }
 
@@ -1207,6 +1201,7 @@ export class ManualRelayConnection {
 		try {
 			this._options.datagramTransport?.close()
 		} catch {}
+
 		this._payloadQueue = []
 		this._payloadQueueBytes = 0
 		this._sendQueue = []
@@ -2295,7 +2290,7 @@ export class ManualRelayConnection {
 
 	private _handleSctpPacket(packet: Buffer): void {
 		const parsed = parseSctpPacket(packet)
-		if (!parsed || parsed.srcPort !== SCTP_PORT || parsed.dstPort !== SCTP_PORT) {
+		if (parsed?.srcPort !== SCTP_PORT || parsed?.dstPort !== SCTP_PORT) {
 			this._drop(1)
 			return
 		}

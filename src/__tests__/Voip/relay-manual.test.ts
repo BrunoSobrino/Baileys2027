@@ -9,6 +9,7 @@ import {
 	dtlsPrf,
 	encodeDtlsRecord,
 	fingerprintMatches,
+	type ManualDatagramTransport,
 	ManualRelayConnection,
 	nextStreamSequence,
 	parseDtlsRecords,
@@ -16,8 +17,7 @@ import {
 	parseSctpPacket,
 	ReplayWindow,
 	sha256Fingerprint,
-	tsnDiff,
-	type ManualDatagramTransport
+	tsnDiff
 } from '../../Voip/relay-manual'
 import { getManualRelayPort, resolveRelayTransportMode } from '../../Voip/relay-transport'
 
