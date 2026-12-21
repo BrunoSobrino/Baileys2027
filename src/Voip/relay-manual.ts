@@ -1412,8 +1412,10 @@ export class ManualRelayConnection {
 			return
 		}
 
+		// Solo nivel/descripción/estado: sin endpoint ni contenido.
+		this._log('[MANUAL RELAY ALERT]', { level, description, state: this._state, role: this._options.role })
 		if (level === 2) {
-			this._fail('dtls-alert')
+			this._fail(`dtls-alert-${description}`)
 		} else {
 			this._drop(1)
 		}
@@ -1522,10 +1524,14 @@ export class ManualRelayConnection {
 		this._ensureLocalIdentity()
 		this._clientRandom ??= randomBytes(32)
 		const cookie = this._cookie ?? Buffer.alloc(0)
+		// ClientHello mínimo: solo supported_groups y signature_algorithms.
+		// En vivo (2026-12-21) el relay respondió alert fatal inmediato a un
+		// ClientHello que además ofrecía extended_master_secret y
+		// ec_point_formats; el cliente manual auditado que sí conecta no
+		// ofrece ninguna de las dos. Sin EMS ofrecido, el master secret se
+		// deriva por la vía clásica salvo que el ServerHello lo imponga.
 		const extensions = buildExtensions([
-			{ type: 0x0017, data: Buffer.alloc(0) }, // extended_master_secret
 			{ type: 0x000a, data: concat([writeU16(2), writeU16(NAMED_CURVE_SECP256R1)]) }, // supported_groups
-			{ type: 0x000b, data: Buffer.from([1, 0]) }, // ec_point_formats: uncompressed
 			{ type: 0x000d, data: concat([writeU16(2), writeU16(SIGALG_ECDSA_SECP256R1_SHA256)]) } // signature_algorithms
 		])
 		const body = concat([

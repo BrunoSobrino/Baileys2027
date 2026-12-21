@@ -386,3 +386,75 @@ describe('manual relay loopback (DTLS client + server, SCTP)', () => {
 		expect(client.state).toBe('failed')
 	})
 })
+
+describe('manual relay ClientHello and alert', () => {
+	it('offers only supported_groups and signature_algorithms', async () => {
+		const sent: Buffer[] = []
+		const transport: ManualDatagramTransport = {
+			send: datagram => sent.push(Buffer.from(datagram)),
+			close: () => {},
+			localPort: () => 5001,
+			setMessageHandler: () => {}
+		}
+		const client = new ManualRelayConnection({
+			host: '127.0.0.1',
+			port: 5002,
+			role: 'client',
+			expectedFingerprint: null,
+			handshakeTimeoutMs: 1000,
+			datagramTransport: transport,
+			onMessage: () => {}
+		})
+		const connecting = client.connect()
+		connecting.catch(() => {})
+		await wait(50)
+		const records = parseDtlsRecords(sent[0] ?? Buffer.alloc(0))
+		const messages = parseHandshakeMessages(records?.[0]?.fragment ?? Buffer.alloc(0))
+		const body = messages?.[0]?.body ?? Buffer.alloc(0)
+		// version(2) random(32) session_id(1+0) cookie(1+0) suites(2+2)
+		// compression(1+1) extensions(2+...)
+		const extensionsLength = body.readUInt16BE(42)
+		const extensionTypes: number[] = []
+		let cursor = 44
+		while (cursor < 44 + extensionsLength) {
+			extensionTypes.push(body.readUInt16BE(cursor))
+			cursor += 4 + body.readUInt16BE(cursor + 2)
+		}
+
+		expect(extensionTypes).toEqual([0x000a, 0x000d])
+		client.close()
+		await expect(connecting).rejects.toMatchObject({ code: 'closed' })
+	})
+
+	it('fails with the alert description in the masked code', async () => {
+		let handler: ((data: Buffer, host: string, port: number) => void) | null = null
+		const transport: ManualDatagramTransport = {
+			send: () => {},
+			close: () => {},
+			localPort: () => 5001,
+			setMessageHandler: next => {
+				handler = next
+			}
+		}
+		const logs: unknown[][] = []
+		const client = new ManualRelayConnection({
+			host: '127.0.0.1',
+			port: 5002,
+			role: 'client',
+			expectedFingerprint: null,
+			handshakeTimeoutMs: 5000,
+			datagramTransport: transport,
+			onMessage: () => {},
+			logger: (...args: unknown[]) => logs.push(args)
+		})
+		const connecting = client.connect()
+		await wait(50)
+		// Alert fatal handshake_failure (40), epoch 0.
+		handler?.(encodeDtlsRecord(21, 0, 0, Buffer.from([2, 40])), '127.0.0.1', 5002)
+		await expect(connecting).rejects.toMatchObject({ code: 'dtls-alert-40' })
+		expect(logs).toContainEqual([
+			'[MANUAL RELAY ALERT]',
+			{ level: 2, description: 40, state: 'dtls-handshake', role: 'client' }
+		])
+	})
+})
