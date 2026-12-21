@@ -1413,7 +1413,19 @@ export class ManualRelayConnection {
 		}
 
 		// Solo nivel/descripción/estado: sin endpoint ni contenido.
-		this._log('[MANUAL RELAY ALERT]', { level, description, state: this._state, role: this._options.role })
+		this._log('[MANUAL RELAY ALERT]', {
+			level,
+			description,
+			state: this._state,
+			role: this._options.role,
+			stage: this._clientFlightSent
+				? 'client-flight-sent'
+				: this._serverRandom
+					? 'server-hello'
+					: this._cookie
+						? 'hello-verify'
+						: 'client-hello'
+		})
 		if (level === 2) {
 			this._fail(`dtls-alert-${description}`)
 		} else {
@@ -1736,6 +1748,11 @@ export class ManualRelayConnection {
 
 		this._cookie = Buffer.from(body.subarray(3, 3 + cookieLength))
 		this._stopFlightRetransmit()
+		// El segundo ClientHello reinicia message_seq a 0 (el record seq
+		// epoch 0 continúa); sin reset el relay lo trata como vuelo
+		// desordenado. En vivo (2026-12-21) alert 51 decrypt_error en los
+		// 3 relays con el seq sin resetear.
+		this._handshakeSeqOut = 0
 		this._sendClientHello()
 	}
 
@@ -1969,14 +1986,15 @@ export class ManualRelayConnection {
 		}
 
 		const finishedMessage = this._nextHandshake(HandshakeType.Finished, this._finishedBody('client finished'))
-		const datagrams = [
+		// Todo el vuelo en un solo datagrama, como el cliente manual
+		// auditado que sí conecta; partido en dos, el relay respondió
+		// alert 51 decrypt_error en vivo (2026-12-21).
+		const datagram = concat([
 			this._plainRecord(RecordType.Handshake, concat(plainMessages)),
-			concat([
-				this._plainRecord(RecordType.ChangeCipherSpec, Buffer.from([1])),
-				this._protectedRecord(RecordType.Handshake, finishedMessage)
-			])
-		]
-		this._sendFlight(datagrams, true)
+			this._plainRecord(RecordType.ChangeCipherSpec, Buffer.from([1])),
+			this._protectedRecord(RecordType.Handshake, finishedMessage)
+		])
+		this._sendFlight([datagram], true)
 	}
 
 	private _handleClientHello(message: DtlsHandshakeMessage): void {
