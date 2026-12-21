@@ -265,6 +265,15 @@ export class AudioFeeder {
 	private _absorb(chunk: Buffer): void {
 		this._pendingParts.push(chunk)
 		this._pendingBytes += chunk.length
+		this._drainPending(false)
+	}
+
+	// Pasa el PCM pendiente a la cola. Al terminar la fuente (`final`)
+	// el resto parcial se rellena con silencio: el PCM de un MP3/TTS
+	// casi nunca es múltiplo exacto del chunk y ese resto bloqueaba
+	// para siempre el fin de pista (nunca llegaba onIdle y la llamada
+	// no colgaba al acabar el audio).
+	private _drainPending(final: boolean): void {
 		while (this._pendingBytes >= this._chunkBytes) {
 			if (this._queue.length >= MAX_QUEUED_CHUNKS) {
 				this._proc?.stdout.pause()
@@ -272,6 +281,22 @@ export class AudioFeeder {
 			}
 
 			this._queue.push(this._takeChunk())
+		}
+
+		if (final && this._pendingBytes > 0 && this._queue.length < MAX_QUEUED_CHUNKS) {
+			const frame = Buffer.alloc(this._chunkBytes)
+			let filled = 0
+			for (const part of this._pendingParts) {
+				part.copy(frame, filled)
+				filled += part.length
+			}
+
+			this._pendingParts = []
+			this.bytesProduced += this._pendingBytes
+			this._pendingBytes = 0
+			const out = new Float32Array(this._chunkSamples)
+			out.set(new Float32Array(frame.buffer, frame.byteOffset, this._chunkSamples))
+			this._queue.push(out)
 		}
 	}
 
@@ -339,12 +364,20 @@ export class AudioFeeder {
 			return
 		}
 
+		if (this._sourceEnded) {
+			this._drainPending(true)
+		}
+
 		if (this._sourceEnded && !this._queue.length && !this._pendingBytes) {
 			this._sourceEnded = false
 			const finished = this._current
 			this._current = null
 			this.onTrackEnd(finished as string)
 			this._advance()
+			if (!this._running) {
+				// onIdle colgó la llamada y paró el feeder.
+				return
+			}
 		}
 
 		if (this._buffering) {
@@ -376,8 +409,11 @@ export class AudioFeeder {
 			this._buffering = false
 		}
 
-		if (this._proc?.stdout.isPaused() && this._queue.length <= RESUME_QUEUE_CHUNKS) {
-			this._proc.stdout.resume()
+		if (this._queue.length <= RESUME_QUEUE_CHUNKS) {
+			this._drainPending(this._sourceEnded)
+			if (this._proc?.stdout.isPaused()) {
+				this._proc.stdout.resume()
+			}
 		}
 
 		this._schedule()
