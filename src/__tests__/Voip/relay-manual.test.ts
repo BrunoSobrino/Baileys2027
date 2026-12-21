@@ -427,13 +427,13 @@ describe('manual relay ClientHello and alert', () => {
 	})
 
 	it('fails with the alert description in the masked code', async () => {
-		let handler: ((data: Buffer, host: string, port: number) => void) | null = null
+		const captured: { handler: ((data: Buffer, host: string, port: number) => void) | null } = { handler: null }
 		const transport: ManualDatagramTransport = {
 			send: () => {},
 			close: () => {},
 			localPort: () => 5001,
 			setMessageHandler: next => {
-				handler = next
+				captured.handler = next
 			}
 		}
 		const logs: unknown[][] = []
@@ -450,7 +450,7 @@ describe('manual relay ClientHello and alert', () => {
 		const connecting = client.connect()
 		await wait(50)
 		// Alert fatal handshake_failure (40), epoch 0.
-		handler?.(encodeDtlsRecord(21, 0, 0, Buffer.from([2, 40])), '127.0.0.1', 5002)
+		captured.handler?.(encodeDtlsRecord(21, 0, 0, Buffer.from([2, 40])), '127.0.0.1', 5002)
 		await expect(connecting).rejects.toMatchObject({ code: 'dtls-alert-40' })
 		expect(logs).toContainEqual([
 			'[MANUAL RELAY ALERT]',
