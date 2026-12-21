@@ -454,7 +454,46 @@ describe('manual relay ClientHello and alert', () => {
 		await expect(connecting).rejects.toMatchObject({ code: 'dtls-alert-40' })
 		expect(logs).toContainEqual([
 			'[MANUAL RELAY ALERT]',
-			{ level: 2, description: 40, state: 'dtls-handshake', role: 'client' }
+			{ level: 2, description: 40, state: 'dtls-handshake', role: 'client', stage: 'client-hello' }
 		])
+	})
+
+	it('resets message_seq after HelloVerifyRequest and echoes the cookie', async () => {
+		const sent: Buffer[] = []
+		const captured: { handler: ((data: Buffer, host: string, port: number) => void) | null } = { handler: null }
+		const transport: ManualDatagramTransport = {
+			send: datagram => sent.push(Buffer.from(datagram)),
+			close: () => {},
+			localPort: () => 5001,
+			setMessageHandler: next => {
+				captured.handler = next
+			}
+		}
+		const client = new ManualRelayConnection({
+			host: '127.0.0.1',
+			port: 5002,
+			role: 'client',
+			expectedFingerprint: null,
+			handshakeTimeoutMs: 5000,
+			datagramTransport: transport,
+			onMessage: () => {}
+		})
+		const connecting = client.connect()
+		connecting.catch(() => {})
+		await wait(50)
+		const cookie = Buffer.from([0xaa, 0xbb, 0xcc])
+		const hvrBody = Buffer.concat([Buffer.from([0xfe, 0xfd, cookie.length]), cookie])
+		captured.handler?.(encodeDtlsRecord(22, 0, 0, buildHandshakeMessage(3, 0, hvrBody)), '127.0.0.1', 5002)
+		await wait(50)
+		expect(sent.length).toBeGreaterThanOrEqual(2)
+		const second = parseHandshakeMessages(
+			parseDtlsRecords(sent[1] ?? Buffer.alloc(0))?.[0]?.fragment ?? Buffer.alloc(0)
+		)
+		expect(second?.[0]?.seq).toBe(0)
+		// cookie tras version(2)+random(32)+session_id(1)
+		expect(second?.[0]?.body[35]).toBe(cookie.length)
+		expect(second?.[0]?.body.subarray(36, 36 + cookie.length)).toEqual(cookie)
+		client.close()
+		await expect(connecting).rejects.toMatchObject({ code: 'closed' })
 	})
 })
