@@ -1,4 +1,4 @@
-import { createCipheriv, X509Certificate } from 'node:crypto'
+import { createCipheriv, verify as cryptoVerify, X509Certificate } from 'node:crypto'
 import {
 	buildHandshakeMessage,
 	buildSctpPacket,
@@ -364,6 +364,65 @@ describe('manual relay loopback (DTLS client + server, SCTP)', () => {
 		expect(client.state).toBe('failed')
 		client.close()
 		server.close()
+	})
+
+	it('signs CertificateVerify over the handshake messages, not their hash (RFC 5246)', async () => {
+		// Verificación independiente estilo relay: reconstruir el transcript
+		// desde el cable y comprobar la firma como lo haría un par real.
+		// Firmar el hash ya calculado (doble hash) pasaba el loopback propio
+		// pero el relay respondía alert 51 decrypt_error en vivo.
+		const handlers: Record<number, DatagramHandler | null> = { 5001: null, 5002: null }
+		const wire: Buffer[] = []
+		const make = (localPort: number): ManualDatagramTransport => ({
+			send: (datagram, _host, port) => {
+				wire.push(Buffer.from(datagram))
+				setImmediate(() => handlers[port]?.(Buffer.from(datagram), '127.0.0.1', localPort))
+			},
+			close: () => {},
+			localPort: () => localPort,
+			setMessageHandler: handler => {
+				handlers[localPort] = handler
+			}
+		})
+		const server = new ManualRelayConnection({
+			host: '127.0.0.1',
+			port: 5001,
+			role: 'server',
+			expectedFingerprint: null,
+			handshakeTimeoutMs: 8000,
+			datagramTransport: make(5002),
+			onMessage: () => {}
+		})
+		const client = new ManualRelayConnection({
+			host: '127.0.0.1',
+			port: 5002,
+			role: 'client',
+			expectedFingerprint: null,
+			handshakeTimeoutMs: 8000,
+			datagramTransport: make(5001),
+			onMessage: () => {}
+		})
+		await Promise.all([server.connect(), client.connect()])
+		client.close()
+		server.close()
+
+		const messages = wire.flatMap(datagram =>
+			(parseDtlsRecords(datagram) ?? [])
+				.filter(record => record.type === 22 && record.epoch === 0)
+				.flatMap(record => parseHandshakeMessages(record.fragment) ?? [])
+		)
+		const cvIndex = messages.findIndex(message => message.type === 15)
+		expect(cvIndex).toBeGreaterThan(0)
+		const cv = messages[cvIndex]!
+		const clientCert = messages
+			.slice(0, cvIndex)
+			.filter(message => message.type === 11)
+			.at(-1)!
+		const certLength = clientCert.body.readUIntBE(3, 3)
+		const publicKey = new X509Certificate(clientCert.body.subarray(6, 6 + certLength)).publicKey
+		const signature = cv.body.subarray(4, 4 + cv.body.readUInt16BE(2))
+		const transcript = Buffer.concat(messages.slice(0, cvIndex).map(message => message.normalized))
+		expect(cryptoVerify('sha256', transcript, { key: publicKey, dsaEncoding: 'der' }, signature)).toBe(true)
 	})
 
 	it('fails visible on handshake timeout against a silent peer', async () => {

@@ -1464,6 +1464,11 @@ export class ManualRelayConnection {
 		return sha256(concat(this._transcript))
 	}
 
+	/** Handshake messages crudos del transcript (sin hashear). */
+	private _transcriptMessages(): Buffer {
+		return concat(this._transcript)
+	}
+
 	private _sendFlight(datagrams: Buffer[], retransmit: boolean): void {
 		this._lastFlight = datagrams
 		this._flightBackoffMs = FLIGHT_RETRANSMIT_INITIAL_MS
@@ -1977,7 +1982,12 @@ export class ManualRelayConnection {
 		}
 
 		if (this._certRequested) {
-			const signature = cryptoSign('sha256', this._transcriptHash(), {
+			// RFC 5246 §7.4.8: CertificateVerify firma la concatenación de
+			// handshake_messages; el hash SHA-256 va dentro de la firma.
+			// Firmar el hash ya calculado (doble hash) solo lo aceptaba
+			// nuestro propio verificador: el relay respondió alert 51
+			// decrypt_error en vivo (2026-12-21, etapa client-flight-sent).
+			const signature = cryptoSign('sha256', this._transcriptMessages(), {
 				key: this._localCert?.privateKey as KeyObject,
 				dsaEncoding: 'der'
 			})
@@ -2167,9 +2177,11 @@ export class ManualRelayConnection {
 		const signature = body.subarray(4, 4 + signatureLength)
 		let valid = false
 		try {
+			// Igual que al firmar: verificar sobre los handshake_messages
+			// crudos, no sobre su hash (RFC 5246 §7.4.8).
 			valid = cryptoVerify(
 				'sha256',
-				this._transcriptHash(),
+				this._transcriptMessages(),
 				{ key: this._peerPublicKey, dsaEncoding: 'der' },
 				signature
 			)
