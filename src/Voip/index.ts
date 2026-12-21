@@ -44,7 +44,7 @@ export { SignalingBridge } from './signaling.js'
 export { WasmEngine } from './wasm-engine.js'
 export { RelayRtcTransport } from './relay-transport.js'
 export type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
-export type { RelayListUpdate, RelayStats, RelayTransportConfig } from './relay-transport.js'
+export type { RelayListUpdate, RelayStats, RelayTransportConfig, RelayTransportMode } from './relay-transport.js'
 export type { FeederHooks } from './audio-feeder.js'
 
 // TODO: tipar con WASocket — el cliente/socket se tipa como `any` para que
