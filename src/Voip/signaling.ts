@@ -333,10 +333,25 @@ const summarizeAttrValues = (attrs: Record<string, unknown> | undefined): Record
 		const text = String(value ?? '')
 		// Solo valores cortos y sin forma de identificador: el resto va
 		// como longitud, nunca el valor (JIDs, tokens, candidatos).
-		summary[key] = /^[a-zA-Z0-9_.-]{1,16}$/.test(text) && !/^\d{7,}$/.test(text) ? text : `<len:${text.length}>`
+		summary[key] = /^[a-z][a-z0-9_-]{0,15}$/.test(text) || /^\d{1,6}$/.test(text) ? text : `<len:${text.length}>`
 	}
 
 	return summary
+}
+
+const summarizeGroupInfoUsers = (groupInfo: VoipNodeLike): Record<string, unknown> => {
+	const users = voipNodeChildren(groupInfo).filter(entry => entry.tag === 'user')
+	const userAttrValues: Record<string, string[]> = {}
+	for (const user of users) {
+		for (const [key, value] of Object.entries(summarizeAttrValues(user.attrs))) {
+			const values = userAttrValues[key] ?? (userAttrValues[key] = [])
+			if (!values.includes(value) && values.length < 8) {
+				values.push(value)
+			}
+		}
+	}
+
+	return { count: users.length, attrKeys: Object.keys(userAttrValues), attrs: userAttrValues }
 }
 
 const countCandidateTypes = (node: VoipNodeLike, counts: Record<string, number>): void => {
@@ -373,6 +388,7 @@ export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, u
 	const summary: Record<string, unknown> = {
 		tag: node.tag,
 		attrKeys: Object.keys(node.attrs ?? {}),
+		attrs: summarizeAttrValues(node.attrs),
 		childTags: children.map(child => child.tag),
 		children: children.length
 	}
@@ -383,11 +399,16 @@ export const summarizeVoipSignalingNode = (node: VoipNodeLike): Record<string, u
 	for (const tag of ['group_info', 'silence']) {
 		const child = children.find(entry => entry.tag === tag)
 		if (child) {
-			summary[tag] = {
+			const entry: Record<string, unknown> = {
 				attrs: summarizeAttrValues(child.attrs),
 				childTags: voipNodeChildren(child).map(entry => entry.tag),
 				contentLength: typeof child.content === 'string' ? child.content.length : voipNodeChildren(child).length
 			}
+			if (tag === 'group_info') {
+				entry.users = summarizeGroupInfoUsers(child)
+			}
+
+			summary[tag] = entry
 		}
 	}
 
@@ -1086,7 +1107,12 @@ export class SignalingBridge {
 					tag: signalingTag,
 					toServer: jidServerOf(routeTo),
 					error: ackNode?.attrs?.error ?? null,
-					type: ackNode?.attrs?.type ?? null
+					type: ackNode?.attrs?.type ?? null,
+					...(String(ackNode?.attrs?.error ?? '') === '412'
+						? {
+								hint: '412 precondition: offer ligero rechazado; revisar attrs/group_info del OFFER OUT'
+							}
+						: {})
 				})
 				if (!ackNode || !this._voip) {
 					return

@@ -38,6 +38,40 @@ describe('summarizeVoipSignalingNode', () => {
 		expect(summary.childTags).toEqual(['audio', 'silence', 'group_info'])
 	})
 
+	it('summarizes lightweight offer attrs and group_info users masked', () => {
+		const summary = summarizeVoipSignalingNode({
+			tag: 'offer',
+			attrs: {
+				'call-id': 'ABCDEF0123456789',
+				'call-creator': 'creator@lid',
+				'group-jid': '120363000000000000@g.us',
+				lightweight: '1'
+			},
+			content: [
+				{ tag: 'silence', attrs: { reason: 'lightweight' }, content: undefined },
+				{
+					tag: 'group_info',
+					attrs: {},
+					content: [
+						{ tag: 'user', attrs: { jid: 'user-a@lid', state: 'connected' }, content: undefined },
+						{ tag: 'user', attrs: { jid: 'user-b@lid', state: 'connected' }, content: undefined }
+					]
+				}
+			]
+		})
+		const text = JSON.stringify(summary)
+		expect(text).not.toContain('user-a')
+		expect(text).not.toContain('120363')
+		expect(text).not.toContain('ABCDEF')
+		expect(summary.attrs).toMatchObject({ lightweight: '1' })
+		const groupInfo = summary.group_info as {
+			users: { count: number; attrKeys: string[]; attrs: Record<string, string[]> }
+		}
+		expect(groupInfo.users.count).toBe(2)
+		expect(groupInfo.users.attrKeys).toEqual(expect.arrayContaining(['jid', 'state']))
+		expect(groupInfo.users.attrs.state).toEqual(['connected'])
+	})
+
 	it('counts transport candidates by type without addresses', () => {
 		const summary = summarizeVoipSignalingNode({
 			tag: 'transport',
