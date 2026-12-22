@@ -1319,9 +1319,7 @@ export class SignalingBridge {
 		// ~130 ms y registrarla después lo perdía (sin log, sin
 		// confirmación y con la llamada cortando por timeout).
 		const ackPromise =
-			typeof this._sock.waitForMessage === 'function'
-				? this._sock.waitForMessage(stanzaId, ACK_TIMEOUT_MS)
-				: null
+			typeof this._sock.waitForMessage === 'function' ? this._sock.waitForMessage(stanzaId, ACK_TIMEOUT_MS) : null
 		await this._sock.sendNode({
 			tag: 'call',
 			attrs: { to: routeTo, id: stanzaId },

@@ -1,4 +1,4 @@
-import { ActiveCall } from '../../Voip/index'
+import { ActiveCall } from '../../Voip/index.js'
 
 const fakeEngine = () => ({ endCall: jest.fn() }) as any
 
@@ -7,6 +7,7 @@ describe('ActiveCall hangup', () => {
 		const engine = fakeEngine()
 		const call = new ActiveCall('CALLID', engine)
 		let resolveAck: () => void = () => {}
+
 		call._terminateWaiter = () =>
 			new Promise<void>(resolve => {
 				resolveAck = resolve
