@@ -421,6 +421,8 @@ export class ActiveCall extends EventEmitter {
 	_endPromise: Promise<string>
 	_endTimer: ReturnType<typeof setTimeout> | null = null
 	_ended = false
+	_ending = false
+	_terminateWaiter: (() => Promise<unknown>) | null = null
 	_audioSource = 'silence'
 	_audioStartDelayMs = 0
 	_playlist: string[] = []
@@ -451,15 +453,61 @@ export class ActiveCall extends EventEmitter {
 	}
 
 	end(): void {
-		if (this._ended) {
+		if (this._ended || this._ending) {
 			return
 		}
+
+		this._ending = true
+		// Parar el audio ya, pero NO emitir `ended` todavía: el motor
+		// corre en un worker y el stanza `terminate` sale asíncrono.
+		// Emitir `ended` al instante hacía que el caller desconectara
+		// el cliente y matara el worker antes de que el terminate
+		// saliera: el peer quedaba en «Reconectando…» sin colgar.
+		try {
+			this._feeder?.stop()
+		} catch {}
+
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
 
 		try {
 			this.engine.endCall(0, true)
 		} catch {}
 
-		this._forceEnd('local_end')
+		const waiter = this._terminateWaiter
+		if (!waiter) {
+			this._forceEnd('local_end')
+			return
+		}
+
+		let settled = false
+		const finish = (): void => {
+			if (settled) {
+				return
+			}
+
+			settled = true
+			clearTimeout(timer)
+			this._forceEnd('local_end')
+		}
+
+		const timer = setTimeout(finish, 4000)
+		if (typeof timer.unref === 'function') {
+			timer.unref()
+		}
+
+		// El waiter resuelve con el ack del terminate o por su propio
+		// timeout; si el peer corta antes, el evento remoto fuerza el
+		// fin y este finish queda como no-op.
+		void Promise.resolve()
+			.then(waiter)
+			.then(finish, finish)
+	}
+
+	/** Alias explícito de `end()` para callers que cuelgan. */
+	hangUp(): void {
+		this.end()
 	}
 
 	mute(muted: boolean): void {
@@ -744,6 +792,11 @@ export class VoipClient {
 	 * el motor y los relays seguían vivos sobre el socket del bot y
 	 * la siguiente llamada (o los mensajes) pagaban ese CPU.
 	 */
+	private _wireTerminateWaiter(call: ActiveCall): void {
+		call._terminateWaiter = () =>
+			this._signaling ? this._signaling.waitForTerminateAck(call.callId, 4000) : Promise.resolve(null)
+	}
+
 	private _cleanupCallResources(): void {
 		this._captureStartRequested = false
 		if (this._audioStartTimer) {
@@ -914,6 +967,7 @@ export class VoipClient {
 		call._videoSource = opts.videoSource ?? 'black'
 		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
 		this._activeCall = call
+		this._wireTerminateWaiter(call)
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
@@ -1102,6 +1156,7 @@ export class VoipClient {
 		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
 		call.groupJid = groupJid
 		this._activeCall = call
+		this._wireTerminateWaiter(call)
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
@@ -1204,6 +1259,7 @@ export class VoipClient {
 		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
 		call.groupJid = groupJid
 		this._activeCall = call
+		this._wireTerminateWaiter(call)
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
@@ -1247,6 +1303,38 @@ export class VoipClient {
 	}
 
 	disconnect(): void {
+		const call = this._activeCall
+		if (call && !call._ended) {
+			// Colgar primero y destruir después: destruir el motor al
+			// instante mataba el worker antes de que emitiera el
+			// stanza `terminate` y el peer quedaba «Reconectando…».
+			// `end()` espera el ack (tope 4 s) y recién ahí emite
+			// `ended`; la destrucción va tras ese evento o el tope.
+			let tornDown = false
+			const teardown = (): void => {
+				if (tornDown) {
+					return
+				}
+
+				tornDown = true
+				clearTimeout(timer)
+				this._teardown()
+			}
+
+			const timer = setTimeout(teardown, 4500)
+			if (typeof timer.unref === 'function') {
+				timer.unref()
+			}
+
+			call.once('ended', teardown)
+			call.end()
+			return
+		}
+
+		this._teardown()
+	}
+
+	private _teardown(): void {
 		this._activeCall?._forceEnd('disconnect')
 		this._activeCall = null
 		this._captureStartRequested = false
