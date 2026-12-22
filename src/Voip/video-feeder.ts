@@ -275,7 +275,7 @@ export class VideoFeeder {
 	private _takeFrame(): Buffer {
 		const only = this._pendingParts[0]
 		const frame =
-			this._pendingParts.length === 1 && only && only.length === this._frameBytes
+			this._pendingParts.length === 1 && only?.length === this._frameBytes
 				? (this._pendingParts.shift() as Buffer)
 				: this._takeFromParts()
 		this._pendingBytes -= this._frameBytes

@@ -27,6 +27,7 @@ import { EventEmitter } from 'node:events'
 import { jidDecode } from '../WABinary/jid-utils.js'
 import { AudioFeeder } from './audio-feeder.js'
 import { RelayRtcTransport } from './relay-transport.js'
+import type { VoipOfferAck } from './signaling.js'
 import { sanitizeVoipPeerDeviceList, SignalingBridge } from './signaling.js'
 import type { CallStateValue } from './types.js'
 import { CallState } from './types.js'
@@ -41,6 +42,7 @@ export { AudioFeeder } from './audio-feeder.js'
 // Extra frente al `index.js` de Elaina (que no los re-exporta): las piezas
 // internas del bloque, útiles para pruebas e integración.
 export { SignalingBridge } from './signaling.js'
+export type { VoipOfferAck } from './signaling.js'
 export { WasmEngine } from './wasm-engine.js'
 export { RelayRtcTransport } from './relay-transport.js'
 export type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
@@ -250,6 +252,12 @@ export interface VoipGroupCallOptions extends VoipCallOptions {
 	voiceChat?: boolean
 	/** Tipo de entrada al lobby que entiende el motor; defecto 0. */
 	lobbyEntryType?: number
+	/**
+	 * Solo chat de voz: ms máximos esperando ack limpio del offer y
+	 * estado Active antes de dar el lobby por no abierto, limpiar y
+	 * desconectar. Defecto `VOIP_VOICE_CHAT_CONFIRM_TIMEOUT_MS`.
+	 */
+	confirmTimeoutMs?: number
 }
 
 /** Modo de arranque de `callGroup` tal como lo recibe el motor. */
@@ -259,6 +267,125 @@ export const resolveGroupCallMode = (
 	isLightWeight: !!opts.voiceChat,
 	lobbyEntryType: Number(opts.lobbyEntryType ?? 0) || 0
 })
+
+/**
+ * Espera máxima de confirmación del chat de voz. `startGroupCall`
+ * devuelve 0 en cuanto el motor acepta el arranque, antes de que el
+ * servidor responda el offer: sin esta espera, un ack 412 se anunciaba
+ * como «chat de voz abierto» sin lobby, y el cliente quedaba vivo
+ * procesando señalización ajena. 20 s cubre offer + ack + Active.
+ */
+export const VOIP_VOICE_CHAT_CONFIRM_TIMEOUT_MS = 20000
+
+export interface VoipVoiceChatError extends Error {
+	/** Código de error del ack del offer ('412', ...), si lo hubo. */
+	ackError: string | null
+	/** True si no hubo Active dentro del timeout (watchdog). */
+	timedOut: boolean
+	/** El lobby nunca se confirmó: no anunciar éxito. */
+	confirmed: false
+}
+
+export const buildVoipVoiceChatError = (opts: {
+	ackError?: string | null
+	timedOut?: boolean
+	ended?: boolean
+	timeoutMs?: number
+}): VoipVoiceChatError => {
+	const ackError = opts.ackError ?? null
+	const timedOut = !!opts.timedOut
+	const seconds = Math.round((opts.timeoutMs ?? VOIP_VOICE_CHAT_CONFIRM_TIMEOUT_MS) / 1000)
+	const cause = ackError
+		? `el servidor rechazó el offer del chat de voz (ack ${ackError}); no se abrió ningún lobby`
+		: opts.ended
+			? 'la llamada terminó antes de que el chat de voz se confirmara; no se abrió ningún lobby'
+			: `sin estado Active en ${seconds} s; el lobby no se confirmó y se cerró el cliente VoIP`
+	const err = new Error(`chat de voz no confirmado: ${cause}`) as VoipVoiceChatError
+	err.ackError = ackError
+	err.timedOut = timedOut
+	err.confirmed = false
+	return err
+}
+
+/**
+ * Confirmación real del chat de voz: ack del offer sin error Y estado
+ * Active del motor. Un ack limpio solo no basta (el lobby puede no
+ * existir) y Active sin ack tampoco (puede ser de otra llamada).
+ * Rechaza con `VoipVoiceChatError` si el ack trae error, si la
+ * llamada termina antes o si vence el watchdog sin Active.
+ */
+export const waitForVoipVoiceChatConfirmation = (
+	call: Pick<ActiveCall, 'state' | 'once' | 'off'>,
+	ackPromise: Promise<VoipOfferAck>,
+	timeoutMs: number = VOIP_VOICE_CHAT_CONFIRM_TIMEOUT_MS
+): Promise<void> =>
+	new Promise<void>((resolve, reject) => {
+		let ackOk = false
+		let active = call.state === CallState.Active
+		let settled = false
+		const cleanup = (): void => {
+			clearTimeout(timer)
+			call.off('connected', onConnected)
+			call.off('ended', onEnded)
+		}
+
+		const finish = (err?: VoipVoiceChatError): void => {
+			if (settled) {
+				return
+			}
+
+			settled = true
+			cleanup()
+			if (err) {
+				reject(err)
+			} else {
+				resolve()
+			}
+		}
+
+		const maybeDone = (): void => {
+			if (ackOk && active) {
+				finish()
+			}
+		}
+
+		const onConnected = (): void => {
+			active = true
+			maybeDone()
+		}
+
+		const onEnded = (): void => finish(buildVoipVoiceChatError({ ended: true, timeoutMs }))
+		const timer = setTimeout(() => finish(buildVoipVoiceChatError({ timedOut: true, timeoutMs })), timeoutMs)
+		if (typeof timer.unref === 'function') {
+			timer.unref()
+		}
+
+		call.once('connected', onConnected)
+		call.once('ended', onEnded)
+		ackPromise.then(
+			ack => {
+				if (ack.error && ack.error !== '0') {
+					finish(buildVoipVoiceChatError({ ackError: ack.error, timeoutMs }))
+					return
+				}
+
+				if (ack.timedOut) {
+					// Sin ack no hay confirmación posible: que decida
+					// el watchdog con su mensaje, salvo Active ya visto.
+					if (active) {
+						finish(buildVoipVoiceChatError({ timedOut: true, timeoutMs }))
+					}
+
+					return
+				}
+
+				ackOk = true
+				maybeDone()
+			},
+			() => {}
+		)
+		maybeDone()
+	})
 
 /** Invitación a una llamada de grupo en curso (tal como llega por XMPP). */
 export interface VoipCallInvite {
@@ -918,6 +1045,16 @@ export class VoipClient {
 			this._log('[RTC GROUP ENSURE SESSIONS WARNING]', err?.message || err)
 		}
 
+		const mode = resolveGroupCallMode(opts)
+		if (mode.isLightWeight && resolved.length < 2) {
+			// Con un solo participante el motor convierte el chat de voz
+			// en llamada 1:1 al peer (offer a @lid, sin group_info ni
+			// lobby @call). El lobby ligero necesita al menos dos.
+			// Antes de crear la llamada: lanzar con `_activeCall` ya
+			// puesto dejaba una llamada zombie en el cliente.
+			throw new Error('voice chat needs at least two participants')
+		}
+
 		const callId = ('00' + randomBytes(16).toString('hex').slice(2)).toUpperCase()
 		const call = new ActiveCall(callId, this._engine, opts.durationMs ?? 120000)
 		call._audioSource = opts.audioSource ?? 'silence'
@@ -936,13 +1073,6 @@ export class VoipClient {
 				this._activeCall = null
 			}
 		})
-		const mode = resolveGroupCallMode(opts)
-		if (mode.isLightWeight && resolved.length < 2) {
-			// Con un solo participante el motor convierte el chat de voz
-			// en llamada 1:1 al peer (offer a @lid, sin group_info ni
-			// lobby @call). El lobby ligero necesita al menos dos.
-			throw new Error('voice chat needs at least two participants')
-		}
 
 		const participantCounts = {
 			members: resolved.length,
@@ -952,6 +1082,12 @@ export class VoipClient {
 			voiceChat: mode.isLightWeight
 		}
 		this._log('[RTC START GROUP CALL PARAMS]', participantCounts)
+		const confirmTimeoutMs =
+			Number(opts.confirmTimeoutMs) > 0 ? Number(opts.confirmTimeoutMs) : VOIP_VOICE_CHAT_CONFIRM_TIMEOUT_MS
+		// La espera del ack se registra ANTES de arrancar: el motor emite
+		// el offer en cuanto startGroupCall acepta, y un ack 412 rápido
+		// no debe perderse entre el arranque y la espera.
+		const ackPromise = mode.isLightWeight ? this._signaling.waitForOfferAck(callId, confirmTimeoutMs) : null
 		try {
 			const startResult = this._engine.startGroupCall({
 				pnUserJids,
@@ -971,6 +1107,27 @@ export class VoipClient {
 						`(members=${participantCounts.members} pn=${participantCounts.withPn} ` +
 						`lid=${participantCounts.withLid} devices=${participantCounts.devices})`
 				)
+			}
+
+			if (mode.isLightWeight && ackPromise) {
+				// startGroupCall=0 solo dice que el motor aceptó: el
+				// lobby existe cuando el ack del offer viene limpio y
+				// el motor marca Active. Sin eso (ack 412, timeout del
+				// watchdog, fin prematuro) no se anuncia éxito y el
+				// cliente se desconecta entero: motor y handlers fuera,
+				// sin procesar el lobby de otro usuario.
+				try {
+					await waitForVoipVoiceChatConfirmation(call, ackPromise, confirmTimeoutMs)
+				} catch (err: any) {
+					this._log('[RTC VOICE CHAT NOT CONFIRMED]', {
+						ackError: err?.ackError ?? null,
+						timedOut: !!err?.timedOut
+					})
+					this.disconnect()
+					throw err
+				}
+
+				this._log('[RTC VOICE CHAT CONFIRMED]', { members: participantCounts.members })
 			}
 		} catch (err) {
 			if (this._activeCall === call) {

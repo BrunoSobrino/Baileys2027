@@ -303,7 +303,7 @@ export class AudioFeeder {
 	private _takeChunk(): Float32Array {
 		const only = this._pendingParts[0]
 		const frame =
-			this._pendingParts.length === 1 && only && only.length === this._chunkBytes
+			this._pendingParts.length === 1 && only?.length === this._chunkBytes
 				? (this._pendingParts.shift() as Buffer)
 				: this._takeFromParts()
 		this._pendingBytes -= this._chunkBytes

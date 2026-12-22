@@ -36,6 +36,18 @@ const SESSION_CACHE_TTL_MS = 5 * 60000
 const ACK_TIMEOUT_MS = 15000
 
 /**
+ * Ack del offer tal como lo devuelve el servidor. `error` es el código
+ * del ack ('412', '439', ...) o null si el ack vino limpio; `timedOut`
+ * marca que el ack nunca llegó (o el puente se desconectó esperándolo).
+ * Sin JIDs ni IDs: solo el código, para poder registrarlo tal cual.
+ */
+export interface VoipOfferAck {
+	error: string | null
+	type: string | null
+	timedOut?: boolean
+}
+
+/**
  * Superficie de Baileys que usa la señalización, cargada por import
  * dinámico. En el repo real se resuelve a `src/index.ts`.
  */
@@ -439,6 +451,8 @@ export class SignalingBridge {
 	private _incomingCallPeerById = new Map<string, string>()
 	private _outgoingSignalingQueue: Promise<void> = Promise.resolve()
 	private _incomingSignalingQueue: Promise<void> = Promise.resolve()
+	private _offerAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
+	private _recentOfferAcks = new Map<string, { ack: VoipOfferAck; at: number }>()
 
 	constructor(config: { sock: SocketClient; logger?: (...args: any[]) => void; debug?: boolean }) {
 		this._sock = config.sock
@@ -456,6 +470,90 @@ export class SignalingBridge {
 
 	attachEngine(voip: WasmEngine | null): void {
 		this._voip = voip
+		if (!voip) {
+			// Desconexión: ningún waiter de ack queda colgado esperando
+			// un offer que ya no va a confirmarse.
+			for (const waiters of this._offerAckWaiters.values()) {
+				for (const resolve of waiters) {
+					resolve({ error: null, type: null, timedOut: true })
+				}
+			}
+
+			this._offerAckWaiters.clear()
+			this._recentOfferAcks.clear()
+		}
+	}
+
+	/**
+	 * Espera el ack del offer de una llamada. Antes el ack solo se
+	 * registraba en el log: un ack 412 del chat de voz no llegaba a
+	 * nadie y `callGroup` anunciaba éxito sin lobby. Resuelve (nunca
+	 * rechaza) con el código de error, o `timedOut` si no llega.
+	 * Si el ack ya llegó antes de registrar la espera, devuelve el
+	 * guardado: el motor puede emitir el offer antes de que el caller
+	 * alcance a esperar.
+	 */
+	waitForOfferAck(callId: string, timeoutMs: number = ACK_TIMEOUT_MS): Promise<VoipOfferAck> {
+		const recent = this._recentOfferAcks.get(callId)
+		if (recent && Date.now() - recent.at < ACK_TIMEOUT_MS) {
+			return Promise.resolve(recent.ack)
+		}
+
+		return new Promise<VoipOfferAck>(resolve => {
+			let settled = false
+			const finish = (ack: VoipOfferAck): void => {
+				if (settled) {
+					return
+				}
+
+				settled = true
+				clearTimeout(timer)
+				const waiters = this._offerAckWaiters.get(callId)
+				if (waiters) {
+					const index = waiters.indexOf(finish)
+					if (index >= 0) {
+						waiters.splice(index, 1)
+					}
+
+					if (!waiters.length) {
+						this._offerAckWaiters.delete(callId)
+					}
+				}
+
+				resolve(ack)
+			}
+
+			const timer = setTimeout(() => finish({ error: null, type: null, timedOut: true }), timeoutMs)
+			if (typeof timer.unref === 'function') {
+				timer.unref()
+			}
+
+			const waiters = this._offerAckWaiters.get(callId) ?? []
+			waiters.push(finish)
+			this._offerAckWaiters.set(callId, waiters)
+		})
+	}
+
+	private _notifyOfferAck(callId: string, ack: VoipOfferAck): void {
+		if (!callId) {
+			return
+		}
+
+		this._recentOfferAcks.set(callId, { ack, at: Date.now() })
+		// Poda: solo importan los acks recientes de llamadas vivas.
+		for (const [id, entry] of this._recentOfferAcks) {
+			if (Date.now() - entry.at >= ACK_TIMEOUT_MS) {
+				this._recentOfferAcks.delete(id)
+			}
+		}
+
+		const waiters = this._offerAckWaiters.get(callId)
+		if (waiters) {
+			this._offerAckWaiters.delete(callId)
+			for (const resolve of waiters) {
+				resolve(ack)
+			}
+		}
 	}
 
 	async init(): Promise<void> {
@@ -1021,7 +1119,8 @@ export class SignalingBridge {
 				voipNode,
 				signalingTag,
 				effectivePeerJid,
-				peerJid
+				peerJid,
+				callId
 			)
 			return
 		}
@@ -1040,7 +1139,7 @@ export class SignalingBridge {
 					this._orderAndLogOfferChildren(voipNode, 0)
 				}
 
-				await this._sendCallStanza(targetJid, voipNode, signalingTag, effectivePeerJid, peerJid)
+				await this._sendCallStanza(targetJid, voipNode, signalingTag, effectivePeerJid, peerJid, callId)
 				return
 			}
 		}
@@ -1050,7 +1149,7 @@ export class SignalingBridge {
 		}
 
 		const routeTo = resolveVoipOutboundRoute(effectivePeerJid, baileys.jidDecode)
-		await this._sendCallStanza(routeTo, voipNode, signalingTag, effectivePeerJid, peerJid)
+		await this._sendCallStanza(routeTo, voipNode, signalingTag, effectivePeerJid, peerJid, callId)
 	}
 
 	// Ordena los hijos del offer y registra solo tags/conteos (sin JIDs
@@ -1080,7 +1179,8 @@ export class SignalingBridge {
 		voipNode: BinaryNode,
 		signalingTag: string,
 		effectivePeerJid: string,
-		callbackPeerJid: string
+		callbackPeerJid: string,
+		callId: string = ''
 	): Promise<void> {
 		const stanzaId = this._sock.generateMessageTag()
 		this._log('[RTC SEND CALL STANZA]', {
@@ -1114,6 +1214,17 @@ export class SignalingBridge {
 							}
 						: {})
 				})
+				if (signalingTag === 'offer') {
+					// El ack deja de ser solo log: quien espera la
+					// confirmación del chat de voz se entera aquí,
+					// también si el ack trae error (p. ej. 412).
+					this._notifyOfferAck(callId, {
+						error: ackNode?.attrs?.error ?? null,
+						type: ackNode?.attrs?.type ?? null,
+						...(ackNode ? {} : { timedOut: true })
+					})
+				}
+
 				if (!ackNode || !this._voip) {
 					return
 				}
@@ -1139,6 +1250,9 @@ export class SignalingBridge {
 				}
 			} catch (err: any) {
 				this._log('[RTC WAIT ACK ERROR]', err?.message || err)
+				if (signalingTag === 'offer') {
+					this._notifyOfferAck(callId, { error: null, type: null, timedOut: true })
+				}
 			}
 		})()
 	}

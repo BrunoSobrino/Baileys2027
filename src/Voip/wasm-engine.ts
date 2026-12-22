@@ -311,7 +311,7 @@ class NodeWorkerMessagePort {
 		this.name = name
 		this.fullyConnected = new Promise(resolve => {
 			const loadedHandler: MessageListener = msg => {
-				if (msg && msg.cmd === 'loaded') {
+				if (msg?.cmd === 'loaded') {
 					this.workerID = msg.workerID ?? 0
 					resolve(this)
 				}
@@ -1270,7 +1270,7 @@ export class WasmEngine {
 	#loadWasmModuleToWorker(worker: NodeWorkerMessagePort): Promise<void> {
 		return new Promise(resolve => {
 			const loadedHandler: MessageListener = msg => {
-				if (msg && msg.cmd === 'loaded') {
+				if (msg?.cmd === 'loaded') {
 					worker.removeMessageListener('cmd', loadedHandler)
 					this.#workersLoadedCount += 1
 					if (this.#workersLoadedCount >= PTHREAD_POOL_SIZE && this.#removeRunDependencyCallback) {
