@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import { ActiveCall } from '../../Voip/index.js'
 
 const fakeEngine = () => ({ endCall: jest.fn() }) as any
