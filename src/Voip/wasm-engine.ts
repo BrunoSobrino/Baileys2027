@@ -169,6 +169,8 @@ export interface WasmEngineConfig {
 	workerModulesCode?: string
 	loaderModuleName?: string
 	enableLogs?: boolean
+	/** Loop que pide audio entrante al WASM cada 16 ms. Sin oyente de audio es CPU pura sobre el socket del bot. */
+	audioPlaybackLoop?: boolean
 	options?: WasmEngineOptions
 	callbacks?: WasmEngineCallbacks
 }
@@ -182,6 +184,7 @@ interface ResolvedWasmEngineConfig {
 	workerModulesCode?: string
 	loaderModuleName?: string
 	enableLogs: boolean
+	audioPlaybackLoop: boolean
 	options: WasmEngineOptions
 	callbacks?: WasmEngineCallbacks
 }
@@ -521,6 +524,7 @@ export class WasmEngine {
 			wasmPath,
 			resourcesPath: basePath,
 			enableLogs: config.enableLogs ?? true,
+			audioPlaybackLoop: config.audioPlaybackLoop ?? true,
 			options: {
 				heartbeatInterval: 30,
 				lobbyTimeout: 1,
@@ -624,6 +628,10 @@ export class WasmEngine {
 
 	isInitialized(): boolean {
 		return this.#initialized
+	}
+
+	stopAudioPlaybackLoop(): void {
+		this.#stopAudioPlaybackLoop()
 	}
 
 	destroy(): void {
@@ -1069,6 +1077,10 @@ export class WasmEngine {
 	}
 
 	#startAudioPlaybackLoop(): void {
+		if (!this.#config.audioPlaybackLoop) {
+			return
+		}
+
 		if (this.#audioPlaybackLoopInterval) {
 			return
 		}

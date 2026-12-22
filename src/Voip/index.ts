@@ -221,6 +221,8 @@ export interface VoipClientOptions {
 	resourcesPath?: string
 	storageDir?: string
 	ffmpegPath?: string
+	/** Recibir audio entrante (evento `audio`). Sin oyente, false ahorra el loop de playback del WASM. */
+	receiveAudio?: boolean
 }
 
 /** Opciones de una llamada (individual o de grupo). */
@@ -736,6 +738,38 @@ export class VoipClient {
 		this._externalSocket = !!this._sock
 	}
 
+
+	/**
+	 * Al terminar la llamada, parar feeder/captura/playback y cerrar
+	 * relays sin esperar a disconnect(): si el caller no desconecta,
+	 * el motor y los relays seguían vivos sobre el socket del bot y
+	 * la siguiente llamada (o los mensajes) pagaban ese CPU.
+	 */
+	private _cleanupCallResources(): void {
+		this._captureStartRequested = false
+		if (this._audioStartTimer) {
+			clearTimeout(this._audioStartTimer)
+			this._audioStartTimer = null
+		}
+
+		try {
+			this._feeder?.stop()
+		} catch {}
+
+		this._feeder = null
+		try {
+			this._videoFeeder?.stop()
+		} catch {}
+
+		this._videoFeeder = null
+		this._videoFeederMode = null
+		try {
+			this._engine?.stopAudioPlaybackLoop?.()
+		} catch {}
+
+		void this._relay?.closeAll()
+	}
+
 	private _cleanupActiveCall(reason: string): void {
 		const hadActiveCall = !!this._activeCall
 		try {
@@ -884,6 +918,7 @@ export class VoipClient {
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
+				this._cleanupCallResources()
 			}
 		})
 		call.once('error', () => {
@@ -1071,6 +1106,7 @@ export class VoipClient {
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
+				this._cleanupCallResources()
 			}
 		})
 
@@ -1172,6 +1208,7 @@ export class VoipClient {
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
+				this._cleanupCallResources()
 			}
 		})
 		try {
@@ -1231,7 +1268,7 @@ export class VoipClient {
 		}
 
 		try {
-			this._signaling?.attachEngine?.(null)
+			this._signaling?.dispose?.()
 		} catch {}
 
 		this._detachSocketHandlers()
@@ -1277,6 +1314,7 @@ export class VoipClient {
 			logger: this._log
 		})
 		this._engine = new WasmEngine({
+			audioPlaybackLoop: this._config.receiveAudio !== false,
 			callbacks: {
 				onSignalingXmpp: (peerJid, callId, xmlPayload) => {
 					this._log('[RTC WASM SIGNALING XMPP]', {
