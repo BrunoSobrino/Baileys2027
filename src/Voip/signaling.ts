@@ -615,7 +615,6 @@ export class SignalingBridge {
 		}
 	}
 
-
 	/**
 	 * Quita todo lo que `init()` enganchó en el socket compartido.
 	 * Sin esto cada llamada dejaba listeners y un wrapper de
@@ -642,11 +641,7 @@ export class SignalingBridge {
 		try {
 			// Solo restaurar si el wrapper vivo sigue siendo el nuestro:
 			// otro cliente posterior pudo envolver encima.
-			if (
-				this._wrappedKeysSet &&
-				this._originalKeysSet &&
-				this._sock.authState?.keys?.set === this._wrappedKeysSet
-			) {
+			if (this._wrappedKeysSet && this._originalKeysSet && this._sock.authState?.keys?.set === this._wrappedKeysSet) {
 				this._sock.authState.keys.set = this._originalKeysSet
 			}
 		} catch {}

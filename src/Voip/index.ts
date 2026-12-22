@@ -738,7 +738,6 @@ export class VoipClient {
 		this._externalSocket = !!this._sock
 	}
 
-
 	/**
 	 * Al terminar la llamada, parar feeder/captura/playback y cerrar
 	 * relays sin esperar a disconnect(): si el caller no desconecta,
