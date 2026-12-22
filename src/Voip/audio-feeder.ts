@@ -26,6 +26,7 @@ const REBUFFER_CHUNKS = 6
 const MAX_QUEUED_CHUNKS = 1024
 const RESUME_QUEUE_CHUNKS = 256
 const RESYNC_AFTER_MS = 250
+const DEFAULT_STALL_MS = 5000
 
 /** Hooks opcionales del feeder (los mismos en audio y vídeo). */
 export interface FeederHooks {
@@ -33,6 +34,8 @@ export interface FeederHooks {
 	onTrackEnd?: (track: string) => void
 	onIdle?: () => void
 	ffmpegPath?: string
+	/** Ms sin PCM de ffmpeg (cola vacía) antes de dar la pista por muerta. */
+	stallMs?: number
 }
 
 /**
@@ -49,6 +52,7 @@ export class AudioFeeder {
 	readonly onTrackEnd: (track: string) => void
 	readonly onIdle: () => void
 	readonly ffmpegPath: string
+	readonly stallMs: number
 
 	droppedChunks = 0
 	underflowChunks = 0
@@ -70,6 +74,7 @@ export class AudioFeeder {
 	private _emitIndex = 0
 	private _buffering = true
 	private _running = false
+	private _lastDataAtMs = 0
 	private readonly _chunkSamples: number
 	private readonly _chunkBytes: number
 	private readonly _chunkIntervalMs: number
@@ -91,6 +96,7 @@ export class AudioFeeder {
 		this.onTrackEnd = hooks.onTrackEnd ?? (() => {})
 		this.onIdle = hooks.onIdle ?? (() => {})
 		this.ffmpegPath = hooks.ffmpegPath || process.env.FFMPEG_PATH || 'ffmpeg'
+		this.stallMs = hooks.stallMs && hooks.stallMs > 0 ? hooks.stallMs : DEFAULT_STALL_MS
 		this._chunkSamples = this.framesPerChunk * this.channels
 		this._chunkBytes = this._chunkSamples * Float32Array.BYTES_PER_ELEMENT
 		this._chunkIntervalMs = (this.framesPerChunk / this.sampleRate) * 1000
@@ -199,6 +205,7 @@ export class AudioFeeder {
 
 		this._idle = false
 		this._current = next
+		this._lastDataAtMs = Date.now()
 		this._sourceEnded = false
 		this._buffering = true
 		this._spawn(next)
@@ -263,6 +270,7 @@ export class AudioFeeder {
 	}
 
 	private _absorb(chunk: Buffer): void {
+		this._lastDataAtMs = Date.now()
 		this._pendingParts.push(chunk)
 		this._pendingBytes += chunk.length
 		this._drainPending(false)
@@ -376,6 +384,31 @@ export class AudioFeeder {
 			this._advance()
 			if (!this._running) {
 				// onIdle colgó la llamada y paró el feeder.
+				return
+			}
+		}
+
+		// ffmpeg colgado (URL que no responde, proceso vivo sin salida):
+		// sin PCM y sin cola, la pista nunca termina, onIdle nunca llega
+		// y la llamada queda abierta emitiendo silencio para siempre,
+		// con el cliente VoIP vivo encima del socket del bot.
+		if (
+			this._proc &&
+			!this._sourceEnded &&
+			this._queue.length < PREBUFFER_CHUNKS &&
+			!this._pendingBytes &&
+			this._lastDataAtMs > 0 &&
+			Date.now() - this._lastDataAtMs > this.stallMs
+		) {
+			process.stderr.write('[AudioFeeder] ffmpeg sin datos, pista dada por muerta\n')
+			this._stopSource()
+			this._sourceEnded = true
+			this._drainPending(true)
+			const finished = this._current
+			this._current = null
+			this.onTrackEnd(finished as string)
+			this._advance()
+			if (!this._running) {
 				return
 			}
 		}

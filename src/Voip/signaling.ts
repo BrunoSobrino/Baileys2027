@@ -453,6 +453,10 @@ export class SignalingBridge {
 	private _incomingSignalingQueue: Promise<void> = Promise.resolve()
 	private _offerAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
 	private _recentOfferAcks = new Map<string, { ack: VoipOfferAck; at: number }>()
+	private _privacyHandler: ((node: BinaryNode) => void) | null = null
+	private _chatsUpdateHandler: ((updates: any) => void) | null = null
+	private _originalKeysSet: ((data: any) => Promise<any>) | null = null
+	private _wrappedKeysSet: ((data: any) => Promise<any>) | null = null
 
 	constructor(config: { sock: SocketClient; logger?: (...args: any[]) => void; debug?: boolean }) {
 		this._sock = config.sock
@@ -560,7 +564,8 @@ export class SignalingBridge {
 		this._baileys = await loadBaileys()
 		if (this._sock.authState?.keys?.set) {
 			const originalKeysSet = this._sock.authState.keys.set.bind(this._sock.authState.keys)
-			this._sock.authState.keys.set = async (data: any) => {
+			this._originalKeysSet = originalKeysSet
+			this._wrappedKeysSet = async (data: any) => {
 				const result = await originalKeysSet(data)
 				const tcTokens = (data?.tctoken ?? {}) as Record<string, any>
 				for (const [jid, entry] of Object.entries(tcTokens)) {
@@ -571,10 +576,12 @@ export class SignalingBridge {
 
 				return result
 			}
+
+			this._sock.authState.keys.set = this._wrappedKeysSet
 		}
 
 		if (this._sock.ev?.on) {
-			this._sock.ev.on('chats.update', (updates: any) => {
+			this._chatsUpdateHandler = (updates: any) => {
 				for (const update of updates || []) {
 					if (update?.id && update?.tcToken instanceof Uint8Array && update.tcToken.length > 0) {
 						this._log('[RTC TC TOKEN FROM CHATS.UPDATE]', {
@@ -584,7 +591,9 @@ export class SignalingBridge {
 						this._rememberTcToken(update.id, update.tcToken, String(Math.floor(Date.now() / 1000)))
 					}
 				}
-			})
+			}
+
+			this._sock.ev.on('chats.update', this._chatsUpdateHandler)
 		}
 
 		if (this._sock.ws?.on) {
@@ -600,9 +609,46 @@ export class SignalingBridge {
 				}
 			}
 
+			this._privacyHandler = handlePrivacyNotification
 			this._sock.ws.on('CB:notification,type:privacy_token', handlePrivacyNotification)
 			this._sock.ws.on('CB:notification', handlePrivacyNotification)
 		}
+	}
+
+	/**
+	 * Quita todo lo que `init()` enganchó en el socket compartido.
+	 * Sin esto cada llamada dejaba listeners y un wrapper de
+	 * `keys.set` más sobre el socket del bot: se acumulaban por
+	 * llamada y seguían procesando notificaciones/chats tras colgar.
+	 */
+	dispose(): void {
+		this.attachEngine(null)
+		try {
+			if (this._privacyHandler) {
+				this._sock.ws?.off?.('CB:notification,type:privacy_token', this._privacyHandler)
+				this._sock.ws?.off?.('CB:notification', this._privacyHandler)
+			}
+		} catch {}
+
+		this._privacyHandler = null
+		try {
+			if (this._chatsUpdateHandler) {
+				this._sock.ev?.off?.('chats.update', this._chatsUpdateHandler)
+			}
+		} catch {}
+
+		this._chatsUpdateHandler = null
+		try {
+			// Solo restaurar si el wrapper vivo sigue siendo el nuestro:
+			// otro cliente posterior pudo envolver encima.
+			if (this._wrappedKeysSet && this._originalKeysSet && this._sock.authState?.keys?.set === this._wrappedKeysSet) {
+				this._sock.authState.keys.set = this._originalKeysSet
+			}
+		} catch {}
+
+		this._wrappedKeysSet = null
+		this._originalKeysSet = null
+		this._pendingTcTokenWaiters.clear()
 	}
 
 	sendSignaling(peerJid: string, callId: string, xmlPayload: Uint8Array): void {

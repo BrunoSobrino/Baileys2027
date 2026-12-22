@@ -21,7 +21,42 @@ process.stdout.write(Buffer.concat([full, partial]), () => process.exit(0))
 	return script
 }
 
+const hangingFfmpeg = (): string => {
+	const dir = mkdtempSync(join(tmpdir(), 'voip-feeder-'))
+	const script = join(dir, 'ffmpeg-hang.cjs')
+	writeFileSync(
+		script,
+		`#!/usr/bin/env node
+process.stdout.write(Buffer.alloc(320 * 4, 1))
+setInterval(() => {}, 1000)
+`
+	)
+	chmodSync(script, 0o755)
+	return script
+}
+
 describe('AudioFeeder end of playlist', () => {
+	it('fires onIdle when ffmpeg hangs without producing PCM', async () => {
+		const idle = new Promise<void>(resolve => {
+			const feeder = new AudioFeeder(16000, 1, 320, () => {}, 'track.mp3', {
+				ffmpegPath: hangingFfmpeg(),
+				stallMs: 300,
+				onIdle: () => {
+					feeder.stop()
+					resolve()
+				}
+			})
+			feeder.start()
+		})
+		let timer: ReturnType<typeof setTimeout> | undefined
+		await Promise.race([
+			idle,
+			new Promise((_, reject) => {
+				timer = setTimeout(() => reject(new Error('onIdle never fired on stall')), 3000)
+			})
+		]).finally(() => clearTimeout(timer))
+	})
+
 	it('fires onIdle when the last track ends with a partial PCM chunk', async () => {
 		const chunks: Float32Array[] = []
 		let trackEnds = 0
