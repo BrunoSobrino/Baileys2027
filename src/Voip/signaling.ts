@@ -453,6 +453,8 @@ export class SignalingBridge {
 	private _incomingSignalingQueue: Promise<void> = Promise.resolve()
 	private _offerAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
 	private _recentOfferAcks = new Map<string, { ack: VoipOfferAck; at: number }>()
+	private _terminateAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
+	private _recentTerminateAcks = new Map<string, { ack: VoipOfferAck; at: number }>()
 	private _privacyHandler: ((node: BinaryNode) => void) | null = null
 	private _chatsUpdateHandler: ((updates: any) => void) | null = null
 	private _originalKeysSet: ((data: any) => Promise<any>) | null = null
@@ -485,6 +487,14 @@ export class SignalingBridge {
 
 			this._offerAckWaiters.clear()
 			this._recentOfferAcks.clear()
+			for (const waiters of this._terminateAckWaiters.values()) {
+				for (const resolve of waiters) {
+					resolve({ error: null, type: null, timedOut: true })
+				}
+			}
+
+			this._terminateAckWaiters.clear()
+			this._recentTerminateAcks.clear()
 		}
 	}
 
@@ -554,6 +564,75 @@ export class SignalingBridge {
 		const waiters = this._offerAckWaiters.get(callId)
 		if (waiters) {
 			this._offerAckWaiters.delete(callId)
+			for (const resolve of waiters) {
+				resolve(ack)
+			}
+		}
+	}
+
+	/**
+	 * Espera el ack del `terminate` de una llamada. Sin esto, colgar
+	 * emitía `ended` al instante, el caller desconectaba el cliente y
+	 * el worker WASM moría antes de emitir el stanza: el peer quedaba
+	 * en «Reconectando…» y la llamada nunca cortaba de su lado.
+	 * Resuelve (nunca rechaza), también con el ack ya recibido.
+	 */
+	waitForTerminateAck(callId: string, timeoutMs: number = 4000): Promise<VoipOfferAck> {
+		const recent = this._recentTerminateAcks.get(callId)
+		if (recent && Date.now() - recent.at < ACK_TIMEOUT_MS) {
+			return Promise.resolve(recent.ack)
+		}
+
+		return new Promise<VoipOfferAck>(resolve => {
+			let settled = false
+			const finish = (ack: VoipOfferAck): void => {
+				if (settled) {
+					return
+				}
+
+				settled = true
+				clearTimeout(timer)
+				const waiters = this._terminateAckWaiters.get(callId)
+				if (waiters) {
+					const index = waiters.indexOf(finish)
+					if (index >= 0) {
+						waiters.splice(index, 1)
+					}
+
+					if (!waiters.length) {
+						this._terminateAckWaiters.delete(callId)
+					}
+				}
+
+				resolve(ack)
+			}
+
+			const timer = setTimeout(() => finish({ error: null, type: null, timedOut: true }), timeoutMs)
+			if (typeof timer.unref === 'function') {
+				timer.unref()
+			}
+
+			const waiters = this._terminateAckWaiters.get(callId) ?? []
+			waiters.push(finish)
+			this._terminateAckWaiters.set(callId, waiters)
+		})
+	}
+
+	private _notifyTerminateAck(callId: string, ack: VoipOfferAck): void {
+		if (!callId) {
+			return
+		}
+
+		this._recentTerminateAcks.set(callId, { ack, at: Date.now() })
+		for (const [id, entry] of this._recentTerminateAcks) {
+			if (Date.now() - entry.at >= ACK_TIMEOUT_MS) {
+				this._recentTerminateAcks.delete(id)
+			}
+		}
+
+		const waiters = this._terminateAckWaiters.get(callId)
+		if (waiters) {
+			this._terminateAckWaiters.delete(callId)
 			for (const resolve of waiters) {
 				resolve(ack)
 			}
@@ -1236,6 +1315,11 @@ export class SignalingBridge {
 			peerServer: jidServerOf(effectivePeerJid),
 			peerHasDevice: hasConcreteDevice(effectivePeerJid, this._requireBaileys().jidDecode)
 		})
+		// Registrar la espera ANTES de enviar: el ack puede llegar en
+		// ~130 ms y registrarla después lo perdía (sin log, sin
+		// confirmación y con la llamada cortando por timeout).
+		const ackPromise =
+			typeof this._sock.waitForMessage === 'function' ? this._sock.waitForMessage(stanzaId, ACK_TIMEOUT_MS) : null
 		await this._sock.sendNode({
 			tag: 'call',
 			attrs: { to: routeTo, id: stanzaId },
@@ -1243,12 +1327,12 @@ export class SignalingBridge {
 		})
 		void (async () => {
 			try {
-				if (typeof this._sock.waitForMessage !== 'function') {
+				if (!ackPromise) {
 					this._log('[RTC CALL ACK] waitForMessage not available')
 					return
 				}
 
-				const ackNode = await this._sock.waitForMessage(stanzaId, ACK_TIMEOUT_MS)
+				const ackNode = await ackPromise
 				this._log('[RTC CALL ACK]', {
 					tag: signalingTag,
 					toServer: jidServerOf(routeTo),
@@ -1265,6 +1349,14 @@ export class SignalingBridge {
 					// confirmación del chat de voz se entera aquí,
 					// también si el ack trae error (p. ej. 412).
 					this._notifyOfferAck(callId, {
+						error: ackNode?.attrs?.error ?? null,
+						type: ackNode?.attrs?.type ?? null,
+						...(ackNode ? {} : { timedOut: true })
+					})
+				}
+
+				if (signalingTag === 'terminate') {
+					this._notifyTerminateAck(callId, {
 						error: ackNode?.attrs?.error ?? null,
 						type: ackNode?.attrs?.type ?? null,
 						...(ackNode ? {} : { timedOut: true })
@@ -1298,6 +1390,10 @@ export class SignalingBridge {
 				this._log('[RTC WAIT ACK ERROR]', err?.message || err)
 				if (signalingTag === 'offer') {
 					this._notifyOfferAck(callId, { error: null, type: null, timedOut: true })
+				}
+
+				if (signalingTag === 'terminate') {
+					this._notifyTerminateAck(callId, { error: null, type: null, timedOut: true })
 				}
 			}
 		})()
