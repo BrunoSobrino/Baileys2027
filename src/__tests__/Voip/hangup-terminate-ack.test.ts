@@ -44,3 +44,5 @@ describe('ActiveCall hangup', () => {
 		call._forceEnd('remote_end')
 	})
 })
+
+// Colgado explícito: ended solo tras ack del terminate.
