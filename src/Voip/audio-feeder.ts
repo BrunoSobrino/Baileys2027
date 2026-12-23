@@ -460,7 +460,11 @@ export class AudioFeeder {
 			this._lastDataAtMs > 0 &&
 			Date.now() - this._lastDataAtMs > this.stallMs
 		) {
-			this._debugLog('[RTC FEEDER STALL]', { stallMs: this.stallMs, sinceDataMs: Date.now() - this._lastDataAtMs, ...this._stats() })
+			this._debugLog('[RTC FEEDER STALL]', {
+				stallMs: this.stallMs,
+				sinceDataMs: Date.now() - this._lastDataAtMs,
+				...this._stats()
+			})
 			this._stopSource()
 			this._sourceEnded = true
 			this._drainPending(true)

@@ -519,7 +519,12 @@ export class ActiveCall extends EventEmitter {
 		// El waiter resuelve con el ack del terminate o por su propio
 		// timeout; si el peer corta antes, el evento remoto fuerza el
 		// fin y este finish queda como no-op.
-		void Promise.resolve().then(waiter).then(() => finish('ack'), () => finish('waiter-error'))
+		void Promise.resolve()
+			.then(waiter)
+			.then(
+				() => finish('ack'),
+				() => finish('waiter-error')
+			)
 	}
 
 	/** Alias explícito de `end()` para callers que cuelgan. */
