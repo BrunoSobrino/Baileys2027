@@ -2986,8 +2986,16 @@ export class ManualRelayConnection {
 				return
 			}
 
-			// Retransmite lo no confirmado (ventana ya limitada a 32).
-			for (const item of this._unacked.values()) {
+			// Retransmite lo no confirmado (ventana ya limitada a 32),
+			// salvo media vieja: reenviar audio de hace >300 ms hace que
+			// el peer reproduzca el inicio repetido. STUN/control sí.
+			for (const item of [...this._unacked.values()]) {
+				const first = item.payload[0] ?? 0
+				if ((first & 0xc0) !== 0 && Date.now() - item.sentAt > 300) {
+					this._unacked.delete(item.tsn)
+					continue
+				}
+
 				item.sentAt = Date.now()
 				item.retransmitted = true
 				this._sendSctp([

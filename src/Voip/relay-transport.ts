@@ -40,11 +40,54 @@ const CONNECTION_TIMEOUT_MS = 20000
 const ICE_RESTART_IDLE_THRESHOLD_MS = 10000
 const ICE_RTT_POLL_MS = 1000
 const MAX_BUFFER_SIZE = 256 * 1024
+const MEDIA_DEDUP_WINDOW_MS = 1000
 
 const RELAY_PACKET_LOG_PATH = process.env.CALL_DUMP_RELAY_PACKETS_PATH ?? ''
 const DISABLE_IPV6 = process.env.CALL_DISABLE_IPV6 !== '0'
 const RELAY_PORT_MODE = process.env.CALL_RELAY_PORT_MODE === 'web' ? 'web' : 'original'
 const USE_ORIGINAL_RELAY_PORTS = RELAY_PORT_MODE === 'original'
+
+/**
+ * El motor prueba rutas enviando el mismo paquete media por varios
+ * relays al conectar; el peer recibía cada copia y reproducía el
+ * inicio repetido (x4) hasta elegirse ruta. Un paquete media exacto
+ * ya enviado por un relay abierto no se reenvía por otro en ventana
+ * corta. STUN queda exento: cada relay necesita su allocate/bind.
+ */
+export class MediaPacketDeduper {
+	private _seen = new Map<string, number>()
+	duplicatesDropped = 0
+
+	/** True si debe enviarse (y lo marca); false si es copia reciente. */
+	shouldSend(packet: Uint8Array, now = Date.now()): boolean {
+		if (packet.byteLength < 2 || ((packet[0] ?? 0) & 0xc0) === 0) {
+			return true
+		}
+
+		let h1 = 0x811c9dc5
+		let h2 = 0x01000193
+		for (const byte of packet) {
+			h1 = Math.imul(h1 ^ byte, 0x01000193)
+			h2 = Math.imul(h2 + byte, 0x85ebca6b) ^ (h2 >>> 13)
+		}
+
+		const key = `${packet.byteLength}:${h1 >>> 0}:${h2 >>> 0}`
+		const seenAt = this._seen.get(key)
+		if (seenAt !== undefined && now - seenAt < MEDIA_DEDUP_WINDOW_MS) {
+			this.duplicatesDropped += 1
+			return false
+		}
+
+		this._seen.set(key, now)
+		if (this._seen.size > 4096) {
+			for (const [k, at] of this._seen) {
+				if (now - at >= MEDIA_DEDUP_WINDOW_MS) this._seen.delete(k)
+			}
+		}
+
+		return true
+	}
+}
 
 /** Modo de transporte relay: manual primario, wrtc fallback, o forzado. */
 export type RelayTransportMode = 'auto' | 'manual' | 'wrtc'
@@ -331,6 +374,7 @@ export class RelayRtcTransport {
 	readonly config: RelayTransportConfig
 
 	private _relayInfoById = new Map<string, RelayInfo>()
+	private _mediaDeduper = new MediaPacketDeduper()
 	private _connections = new Map<string, RelayConnection>()
 	private _totals: Omit<RelayStats, 'openConnections'> = createEmptyStats()
 	private _wrtcPromise: Promise<any> | null = null
@@ -490,6 +534,10 @@ export class RelayRtcTransport {
 		}
 
 		if (this._isOpen(connection)) {
+			if (!this._mediaDeduper.shouldSend(packet)) {
+				return packet.byteLength
+			}
+
 			if (!this._sendBufferedPacket(connection, arrayBuffer)) {
 				connection.stats.droppedPackets += 1
 			}
