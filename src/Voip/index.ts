@@ -422,6 +422,7 @@ export class ActiveCall extends EventEmitter {
 	_endTimer: ReturnType<typeof setTimeout> | null = null
 	_ended = false
 	_ending = false
+	_endingGraceTimer: ReturnType<typeof setTimeout> | null = null
 	_terminateWaiter: (() => Promise<unknown>) | null = null
 	_debugLog: (...args: any[]) => void = () => {}
 	_audioSource = 'silence'
@@ -483,15 +484,12 @@ export class ActiveCall extends EventEmitter {
 			this._videoFeeder?.stop()
 		} catch {}
 
-		try {
-			const endResult = this.engine.endCall(0, true)
-			this._debugLog('[RTC ENGINE ENDCALL]', { result: typeof endResult === 'number' ? endResult : null })
-		} catch (err: any) {
-			this._debugLog('[RTC ENGINE ENDCALL ERROR]', { message: String(err?.message || err).slice(0, 200) })
-		}
-
 		const waiter = this._terminateWaiter
 		if (!waiter) {
+			try {
+				this.engine.endCall(0, true)
+			} catch {}
+
 			this._debugLog('[RTC TERMINATE WAITER MISSING]', { state: this._state })
 			this._forceEnd('local_end')
 			return
@@ -516,15 +514,53 @@ export class ActiveCall extends EventEmitter {
 			timer.unref()
 		}
 
-		// El waiter resuelve con el ack del terminate o por su propio
-		// timeout; si el peer corta antes, el evento remoto fuerza el
-		// fin y este finish queda como no-op.
-		void Promise.resolve()
-			.then(waiter)
-			.then(
-				() => finish('ack'),
-				() => finish('waiter-error')
-			)
+		// Registrar la espera del ack ANTES de endCall: el motor puede
+		// emitir el terminate (y llegar su ack) durante la propia
+		// llamada a endCall. Registrarla después obligaba a reusar un
+		// ack cacheado, y el ack cacheado podía ser el de un terminate
+		// previo a conectar (a otro dispositivo): el colgado se daba
+		// por confirmado sin que el terminate final saliera.
+		let ackPromise: Promise<unknown>
+		try {
+			ackPromise = Promise.resolve(waiter())
+		} catch {
+			ackPromise = Promise.reject(new Error('terminate waiter failed'))
+		}
+
+		try {
+			const endResult = this.engine.endCall(0, true)
+			this._debugLog('[RTC ENGINE ENDCALL]', { result: typeof endResult === 'number' ? endResult : null })
+		} catch (err: any) {
+			this._debugLog('[RTC ENGINE ENDCALL ERROR]', { message: String(err?.message || err).slice(0, 200) })
+		}
+
+		void ackPromise.then(
+			() => finish('ack'),
+			() => finish('waiter-error')
+		)
+	}
+
+	/**
+	 * Evento de fin del motor mientras colgamos localmente: no es
+	 * confirmación remota, es el eco local de endCall. Forzar el fin
+	 * aquí cerraba relays y desconectaba antes de que el terminate
+	 * saliera como stanza (peer en «Reconectando…»). Se da una gracia
+	 * corta para que salga y llegue su ack; si no, el timeout del
+	 * waiter (4 s) o esta gracia cierran igual.
+	 */
+	_remoteEndDuringEnding(): void {
+		this._debugLog('[RTC REMOTE END DURING ENDING]', { state: this._state, ended: this._ended })
+		if (this._ended || this._endingGraceTimer) {
+			return
+		}
+
+		this._endingGraceTimer = setTimeout(() => {
+			this._endingGraceTimer = null
+			this._forceEnd('local_end')
+		}, 1500)
+		if (typeof this._endingGraceTimer.unref === 'function') {
+			this._endingGraceTimer.unref()
+		}
 	}
 
 	/** Alias explícito de `end()` para callers que cuelgan. */
@@ -754,6 +790,11 @@ export class ActiveCall extends EventEmitter {
 		}
 
 		this._ended = true
+		if (this._endingGraceTimer) {
+			clearTimeout(this._endingGraceTimer)
+			this._endingGraceTimer = null
+		}
+
 		this._clearIdleTimer()
 		// Sin esto el feeder seguía emitiendo silencio (y su timer
 		// vivo) tras colgar, terminara la llamada como terminara.
@@ -1629,7 +1670,14 @@ export class VoipClient {
 		} else if (eventType === 156 && parsed) {
 			this._relay?.updateRelayList(parsed)
 		} else if (eventType === 10 || eventType === 11 || eventType === 38) {
-			call?._forceEnd('remote_end')
+			if (call?._ending && !call._ended) {
+				// Eco local de nuestro endCall, no fin remoto: no
+				// cerrar relays ni emitir ended hasta que el
+				// terminate salga y llegue su ack (o gracia/timeout).
+				call._remoteEndDuringEnding()
+			} else {
+				call?._forceEnd('remote_end')
+			}
 		}
 	}
 
