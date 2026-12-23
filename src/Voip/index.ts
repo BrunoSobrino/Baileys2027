@@ -433,7 +433,12 @@ export type VoipIncomingDecision =
 	| 'accept'
 	| 'reject'
 	| 'ignore'
-	| ({ action: 'accept' | 'reject' | 'ignore'; isMicEnabled?: boolean } & VoipCallOptions)
+	| ({
+			action: 'accept' | 'reject' | 'ignore'
+			isMicEnabled?: boolean
+			/** Se llama con la llamada ya aceptada (grabar `audio`, etc.). */
+			onAccepted?: (call: ActiveCall) => void
+	  } & VoipCallOptions)
 
 export type VoipIncomingCallHandler = (
 	incoming: VoipIncomingCall
@@ -442,14 +447,19 @@ export type VoipIncomingCallHandler = (
 /** Normaliza la decisión del handler; cualquier otra cosa es `ignore`. */
 export const normalizeVoipIncomingDecision = (
 	decision: VoipIncomingDecision | null | undefined
-): { action: 'accept' | 'reject' | 'ignore'; opts: VoipCallOptions; isMicEnabled: boolean } => {
+): {
+	action: 'accept' | 'reject' | 'ignore'
+	opts: VoipCallOptions
+	isMicEnabled: boolean
+	onAccepted?: (call: ActiveCall) => void
+} => {
 	if (decision === 'accept' || decision === 'reject' || decision === 'ignore') {
 		return { action: decision, opts: {}, isMicEnabled: true }
 	}
 
 	if (decision && (decision.action === 'accept' || decision.action === 'reject' || decision.action === 'ignore')) {
-		const { action, isMicEnabled, ...opts } = decision
-		return { action, opts, isMicEnabled: isMicEnabled !== false }
+		const { action, isMicEnabled, onAccepted, ...opts } = decision
+		return { action, opts, isMicEnabled: isMicEnabled !== false, onAccepted }
 	}
 
 	return { action: 'ignore', opts: {}, isMicEnabled: true }
@@ -1841,6 +1851,11 @@ export class VoipClient {
 		try {
 			const result = engine.acceptCall(decision.isMicEnabled, call._video)
 			this._log('[RTC INCOMING ACCEPT RESULT]', result ?? null)
+			try {
+				decision.onAccepted?.(call)
+			} catch (err: any) {
+				this._log('[RTC INCOMING ONACCEPTED ERROR]', err?.message || err)
+			}
 		} catch (err: any) {
 			this._log('[RTC INCOMING ACCEPT ERROR]', err?.message || err)
 			if (this._activeCall === call) {
