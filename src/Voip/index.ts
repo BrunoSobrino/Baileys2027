@@ -423,6 +423,7 @@ export class ActiveCall extends EventEmitter {
 	_ended = false
 	_ending = false
 	_terminateWaiter: (() => Promise<unknown>) | null = null
+	_debugLog: (...args: any[]) => void = () => {}
 	_audioSource = 'silence'
 	_audioStartDelayMs = 0
 	_playlist: string[] = []
@@ -444,7 +445,10 @@ export class ActiveCall extends EventEmitter {
 			this._endResolver = resolve
 		})
 		if (durationMs !== undefined && durationMs > 0) {
-			this._endTimer = setTimeout(() => this.end(), durationMs)
+			this._endTimer = setTimeout(() => {
+				this._debugLog('[RTC CALL DURATION TIMER]', { durationMs, state: this._state })
+				this.end()
+			}, durationMs)
 		}
 	}
 
@@ -453,6 +457,14 @@ export class ActiveCall extends EventEmitter {
 	}
 
 	end(): void {
+		this._debugLog('[RTC CALL END]', {
+			ended: this._ended,
+			ending: this._ending,
+			state: this._state,
+			hasFeeder: !!this._feeder,
+			hasTerminateWaiter: !!this._terminateWaiter,
+			queued: this.queued()
+		})
 		if (this._ended || this._ending) {
 			return
 		}
@@ -472,27 +484,34 @@ export class ActiveCall extends EventEmitter {
 		} catch {}
 
 		try {
-			this.engine.endCall(0, true)
-		} catch {}
+			const endResult = this.engine.endCall(0, true)
+			this._debugLog('[RTC ENGINE ENDCALL]', { result: typeof endResult === 'number' ? endResult : null })
+		} catch (err: any) {
+			this._debugLog('[RTC ENGINE ENDCALL ERROR]', { message: String(err?.message || err).slice(0, 200) })
+		}
 
 		const waiter = this._terminateWaiter
 		if (!waiter) {
+			this._debugLog('[RTC TERMINATE WAITER MISSING]', { state: this._state })
 			this._forceEnd('local_end')
 			return
 		}
 
 		let settled = false
-		const finish = (): void => {
+		const startedAt = Date.now()
+		const finish = (how: string): void => {
 			if (settled) {
+				this._debugLog('[RTC TERMINATE WAIT LATE]', { how, waitMs: Date.now() - startedAt })
 				return
 			}
 
 			settled = true
 			clearTimeout(timer)
+			this._debugLog('[RTC TERMINATE WAIT DONE]', { how, waitMs: Date.now() - startedAt })
 			this._forceEnd('local_end')
 		}
 
-		const timer = setTimeout(finish, 4000)
+		const timer = setTimeout(() => finish('timeout-4s'), 4000)
 		if (typeof timer.unref === 'function') {
 			timer.unref()
 		}
@@ -500,11 +519,12 @@ export class ActiveCall extends EventEmitter {
 		// El waiter resuelve con el ack del terminate o por su propio
 		// timeout; si el peer corta antes, el evento remoto fuerza el
 		// fin y este finish queda como no-op.
-		void Promise.resolve().then(waiter).then(finish, finish)
+		void Promise.resolve().then(waiter).then(() => finish('ack'), () => finish('waiter-error'))
 	}
 
 	/** Alias explícito de `end()` para callers que cuelgan. */
 	hangUp(): void {
+		this._debugLog('[RTC CALL HANGUP]', { ended: this._ended, ending: this._ending, state: this._state })
 		this.end()
 	}
 
@@ -671,6 +691,11 @@ export class ActiveCall extends EventEmitter {
 	}
 
 	_onPlaylistIdle(): void {
+		this._debugLog('[RTC CALL PLAYLIST IDLE]', {
+			endWhenQueueEmpty: this._endWhenQueueEmpty,
+			idleGraceMs: this._idleGraceMs,
+			state: this._state
+		})
 		this.emit('idle')
 		if (!this._endWhenQueueEmpty) {
 			return
@@ -680,9 +705,14 @@ export class ActiveCall extends EventEmitter {
 		this._idleTimer = setTimeout(() => {
 			this._idleTimer = null
 			if (this._feeder?.playlistLength || this._feeder?.currentTrack) {
+				this._debugLog('[RTC CALL IDLE END BLOCKED]', {
+					playlistLength: this._feeder?.playlistLength ?? 0,
+					hasCurrentTrack: !!this._feeder?.currentTrack
+				})
 				return
 			}
 
+			this._debugLog('[RTC CALL IDLE END]', { state: this._state })
 			this.end()
 		}, this._idleGraceMs)
 	}
@@ -713,6 +743,7 @@ export class ActiveCall extends EventEmitter {
 	}
 
 	_forceEnd(reason: string): void {
+		this._debugLog('[RTC CALL FORCE END]', { reason, alreadyEnded: this._ended, state: this._state })
 		if (this._ended) {
 			return
 		}
@@ -791,11 +822,36 @@ export class VoipClient {
 	 * la siguiente llamada (o los mensajes) pagaban ese CPU.
 	 */
 	private _wireTerminateWaiter(call: ActiveCall): void {
+		call._debugLog = this._log
 		call._terminateWaiter = () =>
 			this._signaling ? this._signaling.waitForTerminateAck(call.callId, 4000) : Promise.resolve(null)
 	}
 
+	private _listenerCounts(): Record<string, number> {
+		const count = (emitter: any, event: string): number => {
+			try {
+				return typeof emitter?.listenerCount === 'function' ? emitter.listenerCount(event) : -1
+			} catch {
+				return -1
+			}
+		}
+
+		return {
+			wsCall: count(this._sock?.ws, 'CB:call'),
+			wsReceipt: count(this._sock?.ws, 'CB:receipt'),
+			wsNotification: count(this._sock?.ws, 'CB:notification'),
+			evMessagesUpsert: count(this._sock?.ev, 'messages.upsert'),
+			evChatsUpdate: count(this._sock?.ev, 'chats.update')
+		}
+	}
+
 	private _cleanupCallResources(): void {
+		this._log('[RTC CLEANUP CALL RESOURCES]', {
+			hasFeeder: !!this._feeder,
+			hasRelay: !!this._relay,
+			relayStats: this._relay?.getStats() ?? null,
+			listeners: this._listenerCounts()
+		})
 		this._captureStartRequested = false
 		if (this._audioStartTimer) {
 			clearTimeout(this._audioStartTimer)
@@ -1302,6 +1358,13 @@ export class VoipClient {
 
 	disconnect(): void {
 		const call = this._activeCall
+		this._log('[RTC CLIENT DISCONNECT]', {
+			hasActiveCall: !!call,
+			callEnded: call?._ended ?? null,
+			callEnding: call?._ending ?? null,
+			callState: call?.state ?? null,
+			listeners: this._listenerCounts()
+		})
 		if (call && !call._ended) {
 			// Colgar primero y destruir después: destruir el motor al
 			// instante mataba el worker antes de que emitiera el
@@ -1309,22 +1372,24 @@ export class VoipClient {
 			// `end()` espera el ack (tope 4 s) y recién ahí emite
 			// `ended`; la destrucción va tras ese evento o el tope.
 			let tornDown = false
-			const teardown = (): void => {
+			const teardown = (how = 'ended'): void => {
 				if (tornDown) {
+					this._log('[RTC CLIENT TEARDOWN LATE]', { how })
 					return
 				}
 
 				tornDown = true
 				clearTimeout(timer)
+				this._log('[RTC CLIENT TEARDOWN]', { how, listeners: this._listenerCounts() })
 				this._teardown()
 			}
 
-			const timer = setTimeout(teardown, 4500)
+			const timer = setTimeout(() => teardown('timeout-4.5s'), 4500)
 			if (typeof timer.unref === 'function') {
 				timer.unref()
 			}
 
-			call.once('ended', teardown)
+			call.once('ended', () => teardown('ended'))
 			call.end()
 			return
 		}
@@ -1333,6 +1398,13 @@ export class VoipClient {
 	}
 
 	private _teardown(): void {
+		this._log('[RTC CLIENT TEARDOWN START]', {
+			hasActiveCall: !!this._activeCall,
+			hasEngine: !!this._engine,
+			hasRelay: !!this._relay,
+			relayStats: this._relay?.getStats() ?? null,
+			listeners: this._listenerCounts()
+		})
 		this._activeCall?._forceEnd('disconnect')
 		this._activeCall = null
 		this._captureStartRequested = false
@@ -1632,7 +1704,8 @@ export class VoipClient {
 				onTrackStart: track => call?._onTrackStart(track),
 				onTrackEnd: track => call?._onTrackEnd(track),
 				onIdle: () => call?._onPlaylistIdle(),
-				ffmpegPath: this._config.ffmpegPath
+				ffmpegPath: this._config.ffmpegPath,
+				logger: this._log
 			}
 		)
 		call?._attachFeeder(this._feeder)

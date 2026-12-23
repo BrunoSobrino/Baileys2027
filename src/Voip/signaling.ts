@@ -537,7 +537,10 @@ export class SignalingBridge {
 				resolve(ack)
 			}
 
-			const timer = setTimeout(() => finish({ error: null, type: null, timedOut: true }), timeoutMs)
+			const timer = setTimeout(() => {
+				this._log('[RTC TERMINATE ACK TIMEOUT]', { timeoutMs })
+				finish({ error: null, type: null, timedOut: true })
+			}, timeoutMs)
 			if (typeof timer.unref === 'function') {
 				timer.unref()
 			}
@@ -580,8 +583,11 @@ export class SignalingBridge {
 	waitForTerminateAck(callId: string, timeoutMs: number = 4000): Promise<VoipOfferAck> {
 		const recent = this._recentTerminateAcks.get(callId)
 		if (recent && Date.now() - recent.at < ACK_TIMEOUT_MS) {
+			this._log('[RTC TERMINATE ACK WAIT]', { cached: true, error: recent.ack.error ?? null })
 			return Promise.resolve(recent.ack)
 		}
+
+		this._log('[RTC TERMINATE ACK WAIT]', { cached: false, timeoutMs })
 
 		return new Promise<VoipOfferAck>(resolve => {
 			let settled = false
@@ -622,6 +628,13 @@ export class SignalingBridge {
 		if (!callId) {
 			return
 		}
+
+		this._log('[RTC TERMINATE ACK]', {
+			error: ack.error ?? null,
+			type: ack.type ?? null,
+			timedOut: !!ack.timedOut,
+			waiters: this._terminateAckWaiters.get(callId)?.length ?? 0
+		})
 
 		this._recentTerminateAcks.set(callId, { ack, at: Date.now() })
 		for (const [id, entry] of this._recentTerminateAcks) {
@@ -664,7 +677,6 @@ export class SignalingBridge {
 				for (const update of updates || []) {
 					if (update?.id && update?.tcToken instanceof Uint8Array && update.tcToken.length > 0) {
 						this._log('[RTC TC TOKEN FROM CHATS.UPDATE]', {
-							jid: update.id,
 							length: update.tcToken.length
 						})
 						this._rememberTcToken(update.id, update.tcToken, String(Math.floor(Date.now() / 1000)))
@@ -701,6 +713,23 @@ export class SignalingBridge {
 	 * llamada y seguían procesando notificaciones/chats tras colgar.
 	 */
 	dispose(): void {
+		const count = (emitter: any, event: string): number => {
+			try {
+				return typeof emitter?.listenerCount === 'function' ? emitter.listenerCount(event) : -1
+			} catch {
+				return -1
+			}
+		}
+
+		const before = {
+			privacy: count(this._sock.ws, 'CB:notification'),
+			privacyTyped: count(this._sock.ws, 'CB:notification,type:privacy_token'),
+			chatsUpdate: count(this._sock.ev, 'chats.update'),
+			hadPrivacyHandler: !!this._privacyHandler,
+			hadChatsUpdateHandler: !!this._chatsUpdateHandler,
+			hadKeysWrapper: !!this._wrappedKeysSet
+		}
+
 		this.attachEngine(null)
 		try {
 			if (this._privacyHandler) {
@@ -728,6 +757,14 @@ export class SignalingBridge {
 		this._wrappedKeysSet = null
 		this._originalKeysSet = null
 		this._pendingTcTokenWaiters.clear()
+		this._log('[RTC SIGNALING DISPOSE]', {
+			before,
+			after: {
+				privacy: count(this._sock.ws, 'CB:notification'),
+				privacyTyped: count(this._sock.ws, 'CB:notification,type:privacy_token'),
+				chatsUpdate: count(this._sock.ev, 'chats.update')
+			}
+		})
 	}
 
 	sendSignaling(peerJid: string, callId: string, xmlPayload: Uint8Array): void {
@@ -1863,7 +1900,6 @@ export class SignalingBridge {
 			const content = tokenNode.content
 			if (jid && content instanceof Uint8Array && content.length > 0) {
 				this._log('[RTC TC TOKEN FROM RAW NOTIFICATION]', {
-					jid,
 					length: content.length
 				})
 				this._storeTcToken(
