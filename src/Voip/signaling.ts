@@ -767,7 +767,9 @@ export class SignalingBridge {
 			})
 	}
 
-	processIncomingCall(node: BinaryNode, voip: WasmEngine, activeCallId: string): void {
+	processIncomingCall(node: BinaryNode, voip: WasmEngine, activeCallId: string): Promise<void> {
+		// Devuelve la promesa de la cola: el autoresponder espera a
+		// que el offer entre al motor antes de accept/reject.
 		this._incomingSignalingQueue = this._incomingSignalingQueue
 			.then(() => {
 				if (!voip || (typeof voip.isInitialized === 'function' && !voip.isInitialized())) {
@@ -779,6 +781,7 @@ export class SignalingBridge {
 			.catch(err => {
 				this._log('[RTC INCOMING CALL ERROR]', err?.stack || err?.message || err)
 			})
+		return this._incomingSignalingQueue
 	}
 
 	processIncomingReceipt(node: BinaryNode, voip: WasmEngine, activeCallId: string): void {

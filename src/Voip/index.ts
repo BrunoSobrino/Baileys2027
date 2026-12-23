@@ -223,6 +223,12 @@ export interface VoipClientOptions {
 	ffmpegPath?: string
 	/** Recibir audio entrante (evento `audio`). Sin oyente, false ahorra el loop de playback del WASM. */
 	receiveAudio?: boolean
+	/**
+	 * Autoresponder: decide qué hacer con cada offer entrante 1:1.
+	 * Sin handler (defecto) el offer se procesa como antes y nadie
+	 * contesta desde este cliente. Ver `setIncomingCallHandler`.
+	 */
+	onIncomingCall?: VoipIncomingCallHandler
 }
 
 /** Opciones de una llamada (individual o de grupo). */
@@ -405,6 +411,76 @@ export interface VoipCallInvite {
 	creator?: string
 }
 
+/** Offer entrante detectado, antes de decidir contestar o no. */
+export interface VoipIncomingCall {
+	callId: string
+	/** JID del peer tal como llegó en el stanza (puede traer dispositivo). */
+	peerJid: string
+	isVideo: boolean
+	groupJid?: string
+}
+
+/**
+ * Decisión del autoresponder para un offer entrante:
+ * - `accept`: contesta y reproduce `playlist`/`audioSource` (TTS o
+ *   música); el PCM entrante llega por el evento `audio` de la
+ *   llamada si el cliente se creó con `receiveAudio: true`.
+ * - `reject`: procesa el offer y cuelga (terminate) sin contestar.
+ * - `ignore`: no procesa el offer; sigue timbrando en otros
+ *   dispositivos y su señalización posterior se descarta.
+ */
+export type VoipIncomingDecision =
+	| 'accept'
+	| 'reject'
+	| 'ignore'
+	| ({ action: 'accept' | 'reject' | 'ignore'; isMicEnabled?: boolean } & VoipCallOptions)
+
+export type VoipIncomingCallHandler = (
+	incoming: VoipIncomingCall
+) => VoipIncomingDecision | Promise<VoipIncomingDecision>
+
+/** Normaliza la decisión del handler; cualquier otra cosa es `ignore`. */
+export const normalizeVoipIncomingDecision = (
+	decision: VoipIncomingDecision | null | undefined
+): { action: 'accept' | 'reject' | 'ignore'; opts: VoipCallOptions; isMicEnabled: boolean } => {
+	if (decision === 'accept' || decision === 'reject' || decision === 'ignore') {
+		return { action: decision, opts: {}, isMicEnabled: true }
+	}
+
+	if (decision && (decision.action === 'accept' || decision.action === 'reject' || decision.action === 'ignore')) {
+		const { action, isMicEnabled, ...opts } = decision
+		return { action, opts, isMicEnabled: isMicEnabled !== false }
+	}
+
+	return { action: 'ignore', opts: {}, isMicEnabled: true }
+}
+
+/**
+ * Extrae el offer entrante de un nodo `CB:call`, o null si el nodo
+ * no es un offer (transport, terminate, ack...). Solo lectura de
+ * attrs: no descifra ni toca el contenido.
+ */
+export const parseVoipIncomingOffer = (node: any): VoipIncomingCall | null => {
+	const children = Array.isArray(node?.content) ? node.content : []
+	const offer = children.find((child: any) => child?.tag === 'offer')
+	if (!offer) {
+		return null
+	}
+
+	const callId = String(offer.attrs?.['call-id'] ?? offer.attrs?.call_id ?? '')
+	const peerJid = String(
+		offer.attrs?.participant ?? node?.attrs?.participant ?? node?.attrs?.from ?? offer.attrs?.['call-creator'] ?? ''
+	)
+	if (!callId || !peerJid) {
+		return null
+	}
+
+	const offerChildren = Array.isArray(offer.content) ? offer.content : []
+	const isVideo = offerChildren.some((child: any) => child?.tag === 'video')
+	const groupJid = String(offer.attrs?.['group-jid'] ?? '')
+	return { callId, peerJid, isVideo, ...(groupJid ? { groupJid } : {}) }
+}
+
 /**
  * Una llamada activa: estado, mute, reproducción de audio/vídeo y fin.
  * Emite `ringing`, `connected`, `ended`, `track`, `trackend`, `idle`,
@@ -414,6 +490,10 @@ export class ActiveCall extends EventEmitter {
 	readonly callId: string
 	readonly engine: WasmEngine
 	groupJid?: string
+	/** Peer de una llamada entrante aceptada por el autoresponder. */
+	peerJid?: string
+	/** True si la llamada entró (offer ajeno) en vez de salir de aquí. */
+	incoming = false
 
 	_state: CallStateValue = CallState.Idle
 	_seenNonIdleState = false
@@ -780,7 +860,9 @@ export class ActiveCall extends EventEmitter {
 	}
 
 	_emitAudio(pcm: Float32Array): void {
-		this.emit('audio', pcm)
+		// Copia: el chunk es una vista al heap del WASM y el siguiente
+		// tick lo sobrescribe; quien graba necesita el PCM estable.
+		this.emit('audio', pcm.slice())
 	}
 
 	_forceEnd(reason: string): void {
@@ -847,6 +929,11 @@ export class VoipClient {
 	private _captureStartRequested = false
 	private _audioStartTimer: ReturnType<typeof setTimeout> | null = null
 	private _videoFeederMode: 'camera' | 'desktop' | null = null
+	private _incomingCallHandler: VoipIncomingCallHandler | null = null
+	/** Offers ya decididos (callId -> ms): el stanza puede repetirse. */
+	private _handledIncomingOffers = new Map<string, number>()
+	/** Llamadas ignoradas/rechazadas: su señalización no entra al motor. */
+	private _droppedIncomingCalls = new Map<string, number>()
 
 	constructor(config: VoipClientOptions = {}) {
 		this._config = config
@@ -859,6 +946,26 @@ export class VoipClient {
 
 		this._sock = config.socket || config.sock || config.conn || null
 		this._externalSocket = !!this._sock
+		this._incomingCallHandler = typeof config.onIncomingCall === 'function' ? config.onIncomingCall : null
+	}
+
+	/**
+	 * Autoresponder: registra (o quita con null) el handler que
+	 * decide accept/reject/ignore por cada offer entrante. Solo
+	 * actúa sin llamada activa: con una en curso, el offer ajeno se
+	 * ignora (una llamada por sesión). Para grabar el PCM entrante
+	 * el cliente debe crearse con `receiveAudio: true`.
+	 */
+	setIncomingCallHandler(handler: VoipIncomingCallHandler | null): void {
+		this._incomingCallHandler = typeof handler === 'function' ? handler : null
+	}
+
+	get hasIncomingCallHandler(): boolean {
+		return !!this._incomingCallHandler
+	}
+
+	get activeCall(): ActiveCall | null {
+		return this._activeCall
 	}
 
 	/**
@@ -1402,6 +1509,11 @@ export class VoipClient {
 		return this._engine?.acceptCall(isMicEnabled, false)
 	}
 
+	/** Rechaza/cuelga la llamada entrante en curso (terminate). */
+	rejectCall(): void {
+		this._engine?.endCall(0, true)
+	}
+
 	disconnect(): void {
 		const call = this._activeCall
 		this._log('[RTC CLIENT DISCONNECT]', {
@@ -1600,6 +1712,30 @@ export class VoipClient {
 				return
 			}
 
+			const child = Array.isArray(node?.content) ? node.content[0] : null
+			const nodeCallId = String(child?.attrs?.['call-id'] ?? child?.attrs?.call_id ?? '')
+			this._pruneIncomingCallMaps()
+			if (nodeCallId && this._droppedIncomingCalls.has(nodeCallId)) {
+				// Ignorada/rechazada por el autoresponder: su
+				// señalización no entra al motor (quedaba zombie).
+				if (child?.tag === 'terminate' || child?.tag === 'reject') {
+					this._droppedIncomingCalls.delete(nodeCallId)
+				}
+
+				return
+			}
+
+			const incoming = parseVoipIncomingOffer(node)
+			if (incoming && this._incomingCallHandler && !this._activeCall) {
+				if (this._handledIncomingOffers.has(incoming.callId)) {
+					return
+				}
+
+				this._handledIncomingOffers.set(incoming.callId, Date.now())
+				void this._handleIncomingOffer(node, incoming)
+				return
+			}
+
 			signaling.processIncomingCall(node, engine, this._activeCall?.callId ?? '')
 		}
 
@@ -1623,6 +1759,96 @@ export class VoipClient {
 
 		this._sock.ws.on('CB:call', this._wsCallHandler)
 		this._sock.ws.on('CB:receipt', this._wsReceiptHandler)
+	}
+
+	private _pruneIncomingCallMaps(): void {
+		const cutoff = Date.now() - 120000
+		for (const map of [this._handledIncomingOffers, this._droppedIncomingCalls]) {
+			for (const [callId, at] of map) {
+				if (at < cutoff) {
+					map.delete(callId)
+				}
+			}
+		}
+	}
+
+	/**
+	 * Offer entrante con autoresponder: el handler decide y recién
+	 * ahí el offer entra al motor (accept/reject) o se descarta
+	 * (ignore, sigue timbrando en otros dispositivos). Sin JIDs ni
+	 * callIds en el log: solo acción y si era vídeo/grupo.
+	 */
+	private async _handleIncomingOffer(node: any, incoming: VoipIncomingCall): Promise<void> {
+		const signaling = this._signaling
+		const engine = this._engine
+		const handler = this._incomingCallHandler
+		if (!signaling || !engine || !handler) {
+			return
+		}
+
+		let decision: ReturnType<typeof normalizeVoipIncomingDecision>
+		try {
+			decision = normalizeVoipIncomingDecision(await handler(incoming))
+		} catch (err: any) {
+			this._log('[RTC INCOMING HANDLER ERROR]', err?.message || err)
+			decision = normalizeVoipIncomingDecision('ignore')
+		}
+
+		this._log('[RTC INCOMING OFFER]', {
+			action: decision.action,
+			isVideo: incoming.isVideo,
+			isGroup: !!incoming.groupJid,
+			hasActiveCall: !!this._activeCall
+		})
+		if (decision.action === 'ignore' || this._activeCall) {
+			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			return
+		}
+
+		await signaling.processIncomingCall(node, engine, incoming.callId)
+		if (decision.action === 'reject') {
+			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			try {
+				engine.endCall(0, true)
+			} catch (err: any) {
+				this._log('[RTC INCOMING REJECT ERROR]', err?.message || err)
+			}
+
+			return
+		}
+
+		const opts = decision.opts
+		const call = new ActiveCall(incoming.callId, engine, opts.durationMs ?? 0)
+		call.incoming = true
+		call.peerJid = incoming.peerJid
+		call.groupJid = incoming.groupJid
+		call._audioSource = opts.audioSource ?? 'silence'
+		call._audioStartDelayMs = Number(opts.audioStartDelayMs ?? opts.audioDelayMs ?? 1800) || 0
+		call._playlist = Array.isArray(opts.playlist) ? opts.playlist.filter(Boolean) : []
+		call._endWhenQueueEmpty = opts.endWhenQueueEmpty ?? true
+		call._idleGraceMs = Number(opts.idleGraceMs ?? 0) || 0
+		call._video = !!(opts.video ?? opts.isVideo)
+		call._videoSource = opts.videoSource ?? 'black'
+		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
+		this._activeCall = call
+		this._wireTerminateWaiter(call)
+		call.once('ended', () => {
+			if (this._activeCall === call) {
+				this._activeCall = null
+				this._cleanupCallResources()
+			}
+		})
+		try {
+			const result = engine.acceptCall(decision.isMicEnabled, call._video)
+			this._log('[RTC INCOMING ACCEPT RESULT]', result ?? null)
+		} catch (err: any) {
+			this._log('[RTC INCOMING ACCEPT ERROR]', err?.message || err)
+			if (this._activeCall === call) {
+				this._activeCall = null
+			}
+
+			call._forceEnd('accept_failed')
+		}
 	}
 
 	private _handleCallEvent(eventType: number, eventData: string): void {
