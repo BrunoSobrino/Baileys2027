@@ -538,7 +538,7 @@ export class SignalingBridge {
 			}
 
 			const timer = setTimeout(() => {
-				this._log('[RTC TERMINATE ACK TIMEOUT]', { timeoutMs })
+				this._log('[RTC OFFER ACK TIMEOUT]', { timeoutMs })
 				finish({ error: null, type: null, timedOut: true })
 			}, timeoutMs)
 			if (typeof timer.unref === 'function') {
@@ -580,7 +580,7 @@ export class SignalingBridge {
 	 * en «Reconectando…» y la llamada nunca cortaba de su lado.
 	 * Resuelve (nunca rechaza), también con el ack ya recibido.
 	 */
-	waitForTerminateAck(callId: string, timeoutMs: number = 4000): Promise<VoipOfferAck> {
+	waitForTerminateAck(callId: string, timeoutMs = 4000): Promise<VoipOfferAck> {
 		const recent = this._recentTerminateAcks.get(callId)
 		if (recent && Date.now() - recent.at < ACK_TIMEOUT_MS) {
 			this._log('[RTC TERMINATE ACK WAIT]', { cached: true, error: recent.ack.error ?? null })
@@ -613,7 +613,10 @@ export class SignalingBridge {
 				resolve(ack)
 			}
 
-			const timer = setTimeout(() => finish({ error: null, type: null, timedOut: true }), timeoutMs)
+			const timer = setTimeout(() => {
+				this._log('[RTC TERMINATE ACK TIMEOUT]', { timeoutMs })
+				finish({ error: null, type: null, timedOut: true })
+			}, timeoutMs)
 			if (typeof timer.unref === 'function') {
 				timer.unref()
 			}
@@ -1342,7 +1345,7 @@ export class SignalingBridge {
 		signalingTag: string,
 		effectivePeerJid: string,
 		callbackPeerJid: string,
-		callId: string = ''
+		callId = ''
 	): Promise<void> {
 		const stanzaId = this._sock.generateMessageTag()
 		this._log('[RTC SEND CALL STANZA]', {

@@ -105,6 +105,7 @@ export class AudioFeeder {
 		this.ffmpegPath = hooks.ffmpegPath || process.env.FFMPEG_PATH || 'ffmpeg'
 		this.stallMs = hooks.stallMs && hooks.stallMs > 0 ? hooks.stallMs : DEFAULT_STALL_MS
 		this._debugLog = typeof hooks.logger === 'function' ? hooks.logger : () => {}
+
 		this._chunkSamples = this.framesPerChunk * this.channels
 		this._chunkBytes = this._chunkSamples * Float32Array.BYTES_PER_ELEMENT
 		this._chunkIntervalMs = (this.framesPerChunk / this.sampleRate) * 1000
