@@ -1746,7 +1746,7 @@ export class VoipClient {
 				return
 			}
 
-			signaling.processIncomingCall(node, engine, this._activeCall?.callId ?? '')
+			void signaling.processIncomingCall(node, engine, this._activeCall?.callId ?? '')
 		}
 
 		this._wsReceiptHandler = node => {
