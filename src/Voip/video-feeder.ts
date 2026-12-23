@@ -24,7 +24,6 @@ import type { FeederHooks } from './audio-feeder.js'
 const PREBUFFER_FRAMES = 3
 const MAX_QUEUED_FRAMES = 90
 const RESUME_QUEUE_FRAMES = 30
-const RESYNC_AFTER_MS = 400
 
 /** Formato de trama que espera el motor: I420 (YUV 4:2:0 planar). */
 export const VIDEO_FORMAT_I420 = 1
@@ -304,7 +303,7 @@ export class VideoFeeder {
 		return frame
 	}
 
-	private _schedule(): void {
+	private _schedule(delayMs?: number): void {
 		if (!this._running) {
 			return
 		}
@@ -315,7 +314,7 @@ export class VideoFeeder {
 
 		const target = this._startedAtMs + this._emitIndex * this._frameIntervalMs
 		const now = Date.now()
-		if (now - target > RESYNC_AFTER_MS) {
+		if (now - target > this._frameIntervalMs * 2) {
 			this._startedAtMs = now - this._emitIndex * this._frameIntervalMs
 		}
 
@@ -324,7 +323,7 @@ export class VideoFeeder {
 				this._emitTimer = null
 				this._tick()
 			},
-			Math.max(0, target - now)
+			delayMs !== undefined ? delayMs : Math.max(1, target - now)
 		)
 	}
 
@@ -345,7 +344,11 @@ export class VideoFeeder {
 			if (this._queue.length < PREBUFFER_FRAMES && this._proc) {
 				this._startedAtMs = 0
 				this._emitIndex = 0
-				this._schedule()
+				// Espera de buffering con delay real: reprogramar a 0 ms
+				// aquí era un busy loop que quemaba un núcleo entero
+				// (CPU 101%) y congelaba bot y panel mientras ffmpeg
+				// tardaba en llenar el prebuffer.
+				this._schedule(Math.max(50, this._frameIntervalMs))
 				return
 			}
 

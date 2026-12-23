@@ -86,4 +86,20 @@ describe('AudioFeeder end of playlist', () => {
 		expect(chunks[1]?.length).toBe(320)
 		expect(chunks[1]?.[200]).toBe(0)
 	})
+
+	it('does not busy-loop while buffering (CPU stays low)', async () => {
+		const feeder = new AudioFeeder(16000, 1, 320, () => {}, 'track.mp3', {
+			ffmpegPath: hangingFfmpeg(),
+			stallMs: 10000
+		})
+		const cpu0 = process.cpuUsage()
+		feeder.start()
+		await new Promise(resolve => setTimeout(resolve, 700))
+		feeder.stop()
+		const cpu = process.cpuUsage(cpu0)
+		const cpuMs = (cpu.user + cpu.system) / 1000
+		// Antes: la espera de buffering reprogramaba a 0 ms y quemaba
+		// un núcleo entero (~700 ms de CPU en 700 ms de reloj).
+		expect(cpuMs).toBeLessThan(300)
+	})
 })
