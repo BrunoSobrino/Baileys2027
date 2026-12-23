@@ -27,5 +27,8 @@ export type {
 	VoipClientOptions,
 	VoipCallOptions,
 	VoipGroupCallOptions,
-	VoipCallInvite
+	VoipCallInvite,
+	VoipIncomingCall,
+	VoipIncomingDecision,
+	VoipIncomingCallHandler
 } from './Voip/index'
