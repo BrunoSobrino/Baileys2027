@@ -24,7 +24,6 @@ import type { FeederHooks } from './audio-feeder.js'
 const PREBUFFER_FRAMES = 3
 const MAX_QUEUED_FRAMES = 90
 const RESUME_QUEUE_FRAMES = 30
-const RESYNC_AFTER_MS = 400
 
 /** Formato de trama que espera el motor: I420 (YUV 4:2:0 planar). */
 export const VIDEO_FORMAT_I420 = 1

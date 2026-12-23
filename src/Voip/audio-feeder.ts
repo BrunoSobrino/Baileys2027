@@ -25,7 +25,6 @@ const PREBUFFER_CHUNKS = 12
 const REBUFFER_CHUNKS = 6
 const MAX_QUEUED_CHUNKS = 1024
 const RESUME_QUEUE_CHUNKS = 256
-const RESYNC_AFTER_MS = 250
 const DEFAULT_STALL_MS = 5000
 
 /** Hooks opcionales del feeder (los mismos en audio y vídeo). */
