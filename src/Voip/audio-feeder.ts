@@ -36,6 +36,8 @@ export interface FeederHooks {
 	ffmpegPath?: string
 	/** Ms sin PCM de ffmpeg (cola vacía) antes de dar la pista por muerta. */
 	stallMs?: number
+	/** Debug enmascarado (sin rutas/URLs): PCM, stall, idle, fin de pista. */
+	logger?: (...args: any[]) => void
 }
 
 /**
@@ -53,6 +55,7 @@ export class AudioFeeder {
 	readonly onIdle: () => void
 	readonly ffmpegPath: string
 	readonly stallMs: number
+	readonly _debugLog: (...args: any[]) => void
 
 	droppedChunks = 0
 	underflowChunks = 0
@@ -75,6 +78,10 @@ export class AudioFeeder {
 	private _buffering = true
 	private _running = false
 	private _lastDataAtMs = 0
+	private _trackBytesAtStart = 0
+	private _trackStartedAtMs = 0
+	private _firstPcmLogged = false
+	private _lastStatsAtMs = 0
 	private readonly _chunkSamples: number
 	private readonly _chunkBytes: number
 	private readonly _chunkIntervalMs: number
@@ -97,9 +104,31 @@ export class AudioFeeder {
 		this.onIdle = hooks.onIdle ?? (() => {})
 		this.ffmpegPath = hooks.ffmpegPath || process.env.FFMPEG_PATH || 'ffmpeg'
 		this.stallMs = hooks.stallMs && hooks.stallMs > 0 ? hooks.stallMs : DEFAULT_STALL_MS
+		this._debugLog = typeof hooks.logger === 'function' ? hooks.logger : () => {}
+
 		this._chunkSamples = this.framesPerChunk * this.channels
 		this._chunkBytes = this._chunkSamples * Float32Array.BYTES_PER_ELEMENT
 		this._chunkIntervalMs = (this.framesPerChunk / this.sampleRate) * 1000
+	}
+
+	private _sourceKind(source: string): string {
+		if (!source || source === 'silence') return 'silence'
+		if (/^https?:\/\//.test(source)) return 'url'
+		if (source.startsWith('lavfi:')) return 'lavfi'
+		return 'file'
+	}
+
+	private _stats(): Record<string, number> {
+		return {
+			bytesProduced: this.bytesProduced,
+			chunksEmitted: this.chunksEmitted,
+			queuedChunks: this._queue.length,
+			pendingBytes: this._pendingBytes,
+			underflowChunks: this.underflowChunks,
+			rebuffers: this.rebuffers,
+			tracksPlayed: this.tracksPlayed,
+			playlistLength: this._playlist.length
+		}
 	}
 
 	get queuedChunks(): number {
@@ -149,8 +178,17 @@ export class AudioFeeder {
 
 	start(playlist?: string[]): void {
 		if (this._running) {
+			this._debugLog('[RTC FEEDER START IGNORED]', this._stats())
 			return
 		}
+
+		this._debugLog('[RTC FEEDER START]', {
+			sourceKind: this._sourceKind(this.source),
+			playlistLength: playlist?.length ?? (this.source ? 1 : 0),
+			sampleRate: this.sampleRate,
+			channels: this.channels,
+			framesPerChunk: this.framesPerChunk
+		})
 
 		this._running = true
 		this._idle = false
@@ -164,6 +202,7 @@ export class AudioFeeder {
 	}
 
 	stop(): void {
+		this._debugLog('[RTC FEEDER STOP]', { ...this._stats(), hadCurrent: !!this._current, hadProc: !!this._proc })
 		this._running = false
 		if (this._emitTimer) {
 			clearTimeout(this._emitTimer)
@@ -197,6 +236,7 @@ export class AudioFeeder {
 			this._current = null
 			if (!this._idle) {
 				this._idle = true
+				this._debugLog('[RTC FEEDER ONIDLE]', this._stats())
 				this.onIdle()
 			}
 
@@ -205,6 +245,14 @@ export class AudioFeeder {
 
 		this._idle = false
 		this._current = next
+		this._trackBytesAtStart = this.bytesProduced
+		this._trackStartedAtMs = Date.now()
+		this._firstPcmLogged = false
+		this._debugLog('[RTC FEEDER TRACK START]', {
+			sourceKind: this._sourceKind(next),
+			sourceLength: next.length,
+			playlistLength: this._playlist.length
+		})
 		this._lastDataAtMs = Date.now()
 		this._sourceEnded = false
 		this._buffering = true
@@ -232,14 +280,16 @@ export class AudioFeeder {
 		this._proc = proc
 		proc.stdout.on('data', chunk => this._absorb(chunk))
 		proc.stderr.on('data', chunk => {
-			process.stderr.write(`[AudioFeeder] ${chunk.toString().trim()}\n`)
+			// Sin consola: el detalle va al logger (panel Errores del bot),
+			// recortado y sin la fuente (puede traer URL/ruta).
+			this._debugLog('[RTC FEEDER FFMPEG STDERR]', { length: chunk.length })
 		})
 		proc.on('error', err => {
 			if (this._proc !== proc) {
 				return
 			}
 
-			process.stderr.write(`[AudioFeeder] ffmpeg error: ${err?.message || err}\n`)
+			this._debugLog('[RTC FEEDER FFMPEG ERROR]', { message: String(err?.message || err).slice(0, 200) })
 			this._proc = null
 			this._sourceEnded = true
 		})
@@ -248,9 +298,12 @@ export class AudioFeeder {
 				return
 			}
 
-			if (code !== 0 && code !== null) {
-				process.stderr.write(`[AudioFeeder] ffmpeg exited with code=${code}\n`)
-			}
+			this._debugLog('[RTC FEEDER FFMPEG EXIT]', {
+				code,
+				trackMs: this._trackStartedAtMs ? Date.now() - this._trackStartedAtMs : 0,
+				trackBytes: this.bytesProduced - this._trackBytesAtStart,
+				...this._stats()
+			})
 
 			this._proc = null
 			this._sourceEnded = true
@@ -270,6 +323,14 @@ export class AudioFeeder {
 	}
 
 	private _absorb(chunk: Buffer): void {
+		if (!this._firstPcmLogged) {
+			this._firstPcmLogged = true
+			this._debugLog('[RTC FEEDER FIRST PCM]', {
+				chunkBytes: chunk.length,
+				trackMs: this._trackStartedAtMs ? Date.now() - this._trackStartedAtMs : 0
+			})
+		}
+
 		this._lastDataAtMs = Date.now()
 		this._pendingParts.push(chunk)
 		this._pendingBytes += chunk.length
@@ -400,7 +461,11 @@ export class AudioFeeder {
 			this._lastDataAtMs > 0 &&
 			Date.now() - this._lastDataAtMs > this.stallMs
 		) {
-			process.stderr.write('[AudioFeeder] ffmpeg sin datos, pista dada por muerta\n')
+			this._debugLog('[RTC FEEDER STALL]', {
+				stallMs: this.stallMs,
+				sinceDataMs: Date.now() - this._lastDataAtMs,
+				...this._stats()
+			})
 			this._stopSource()
 			this._sourceEnded = true
 			this._drainPending(true)
@@ -447,6 +512,16 @@ export class AudioFeeder {
 			if (this._proc?.stdout.isPaused()) {
 				this._proc.stdout.resume()
 			}
+		}
+
+		if (Date.now() - this._lastStatsAtMs >= 5000) {
+			this._lastStatsAtMs = Date.now()
+			this._debugLog('[RTC FEEDER PCM STATS]', {
+				...this._stats(),
+				sinceDataMs: this._lastDataAtMs ? Date.now() - this._lastDataAtMs : -1,
+				sourceEnded: this._sourceEnded ? 1 : 0,
+				buffering: this._buffering ? 1 : 0
+			})
 		}
 
 		this._schedule()
