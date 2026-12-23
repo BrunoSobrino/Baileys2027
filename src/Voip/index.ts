@@ -1714,6 +1714,7 @@ export class VoipClient {
 		}
 
 		if (this._feeder) {
+			this._feeder.resume()
 			return
 		}
 
@@ -1853,8 +1854,10 @@ export class VoipClient {
 
 	private _handleAudioCaptureStop(): void {
 		this._captureStartRequested = false
-		this._feeder?.stop()
-		this._feeder = null
+		// No destruir el feeder: si el motor reinicia captura al
+		// conectar, recrearlo reiniciaba la pista desde el inicio.
+		// El fin de llamada sí lo para (_forceEnd/disconnect).
+		this._feeder?.suspend()
 		try {
 			this._videoFeeder?.stop()
 		} catch {}

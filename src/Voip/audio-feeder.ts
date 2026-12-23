@@ -76,6 +76,7 @@ export class AudioFeeder {
 	private _emitIndex = 0
 	private _buffering = true
 	private _running = false
+	private _suspended = false
 	private _lastDataAtMs = 0
 	private _trackBytesAtStart = 0
 	private _trackStartedAtMs = 0
@@ -200,9 +201,36 @@ export class AudioFeeder {
 		this._schedule()
 	}
 
+	/** Pausa sin perder pista/cola: stop/start de captura del motor no
+	 * debe reiniciar la playlist desde el inicio. */
+	suspend(): void {
+		if (!this._running || this._suspended) return
+		this._suspended = true
+		if (this._emitTimer) {
+			clearTimeout(this._emitTimer)
+			this._emitTimer = null
+		}
+
+		this._proc?.stdout.pause()
+	}
+
+	resume(): void {
+		if (!this._running || !this._suspended) return
+		this._suspended = false
+		this._startedAtMs = 0
+		this._emitIndex = 0
+		this._proc?.stdout.resume()
+		this._schedule()
+	}
+
+	get suspended(): boolean {
+		return this._suspended
+	}
+
 	stop(): void {
 		this._debugLog('[RTC FEEDER STOP]', { ...this._stats(), hadCurrent: !!this._current, hadProc: !!this._proc })
 		this._running = false
+		this._suspended = false
 		if (this._emitTimer) {
 			clearTimeout(this._emitTimer)
 			this._emitTimer = null
