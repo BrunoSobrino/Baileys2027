@@ -454,7 +454,6 @@ export class SignalingBridge {
 	private _offerAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
 	private _recentOfferAcks = new Map<string, { ack: VoipOfferAck; at: number }>()
 	private _terminateAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
-	private _recentTerminateAcks = new Map<string, { ack: VoipOfferAck; at: number }>()
 	private _privacyHandler: ((node: BinaryNode) => void) | null = null
 	private _chatsUpdateHandler: ((updates: any) => void) | null = null
 	private _originalKeysSet: ((data: any) => Promise<any>) | null = null
@@ -494,7 +493,6 @@ export class SignalingBridge {
 			}
 
 			this._terminateAckWaiters.clear()
-			this._recentTerminateAcks.clear()
 		}
 	}
 
@@ -578,16 +576,14 @@ export class SignalingBridge {
 	 * emitía `ended` al instante, el caller desconectaba el cliente y
 	 * el worker WASM moría antes de emitir el stanza: el peer quedaba
 	 * en «Reconectando…» y la llamada nunca cortaba de su lado.
-	 * Resuelve (nunca rechaza), también con el ack ya recibido.
+	 * Resuelve (nunca rechaza). Solo cuenta un ack posterior a esta
+	 * espera: el caller la registra antes de endCall, y un ack
+	 * cacheado podía ser el de un terminate previo a conectar (a
+	 * otro dispositivo), dando el colgado por confirmado sin que
+	 * el terminate final saliera.
 	 */
 	waitForTerminateAck(callId: string, timeoutMs = 4000): Promise<VoipOfferAck> {
-		const recent = this._recentTerminateAcks.get(callId)
-		if (recent && Date.now() - recent.at < ACK_TIMEOUT_MS) {
-			this._log('[RTC TERMINATE ACK WAIT]', { cached: true, error: recent.ack.error ?? null })
-			return Promise.resolve(recent.ack)
-		}
-
-		this._log('[RTC TERMINATE ACK WAIT]', { cached: false, timeoutMs })
+		this._log('[RTC TERMINATE ACK WAIT]', { timeoutMs })
 
 		return new Promise<VoipOfferAck>(resolve => {
 			let settled = false
@@ -638,13 +634,6 @@ export class SignalingBridge {
 			timedOut: !!ack.timedOut,
 			waiters: this._terminateAckWaiters.get(callId)?.length ?? 0
 		})
-
-		this._recentTerminateAcks.set(callId, { ack, at: Date.now() })
-		for (const [id, entry] of this._recentTerminateAcks) {
-			if (Date.now() - entry.at >= ACK_TIMEOUT_MS) {
-				this._recentTerminateAcks.delete(id)
-			}
-		}
 
 		const waiters = this._terminateAckWaiters.get(callId)
 		if (waiters) {
@@ -1208,6 +1197,12 @@ export class SignalingBridge {
 
 		const signalingTag = String(voipNode.tag)
 		const effectivePeerJid = this._resolveOutboundPeerJid(callId, peerJid)
+		this._log('[RTC SIGNALING OUT]', {
+			tag: signalingTag,
+			peerServer: jidServerOf(peerJid),
+			effectivePeerServer: jidServerOf(effectivePeerJid),
+			hasEffectivePeer: !!effectivePeerJid
+		})
 		const lightweightOffer = signalingTag === 'offer' && isVoipLightweightOffer(getNodeChildren(voipNode))
 		const capability = signalingTag === 'offer' ? rewriteVoipCapabilityByte(getNodeChildren(voipNode)) : undefined
 		if (signalingTag === 'offer' || signalingTag === 'transport') {
@@ -1347,6 +1342,15 @@ export class SignalingBridge {
 		callbackPeerJid: string,
 		callId = ''
 	): Promise<void> {
+		if (!routeTo) {
+			this._log('[RTC SEND CALL STANZA NO ROUTE]', { tag: signalingTag })
+			if (signalingTag === 'terminate') {
+				this._notifyTerminateAck(callId, { error: null, type: null, timedOut: true })
+			}
+
+			return
+		}
+
 		const stanzaId = this._sock.generateMessageTag()
 		this._log('[RTC SEND CALL STANZA]', {
 			tag: signalingTag,
@@ -1827,7 +1831,15 @@ export class SignalingBridge {
 
 	private _resolveOutboundPeerJid(callId: string, wasmPeerJid: string): string {
 		const peerJid = String(wasmPeerJid ?? '').trim()
-		if (!peerJid || !callId) {
+		if (!peerJid) {
+			// Al colgar, el motor emite señalización con peer vacío:
+			// sin fallback el stanza salía sin destino y el peer
+			// quedaba en «Reconectando…». Usar el dispositivo remoto
+			// ya conocido de esta llamada.
+			return (callId && this._remoteDevicePeerByCallId.get(callId)) || ''
+		}
+
+		if (!callId) {
 			return peerJid
 		}
 
