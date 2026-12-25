@@ -18,6 +18,8 @@ export {
 	ActiveCall,
 	CallState,
 	makeVoipClient,
+	VoipSessionManager,
+	makeVoipSessionManager,
 	AudioFeeder,
 	VideoFeeder,
 	VIDEO_FORMAT_I420
@@ -30,5 +32,6 @@ export type {
 	VoipCallInvite,
 	VoipIncomingCall,
 	VoipIncomingDecision,
-	VoipIncomingCallHandler
+	VoipIncomingCallHandler,
+	VoipSessionManagerOptions
 } from './Voip/index'

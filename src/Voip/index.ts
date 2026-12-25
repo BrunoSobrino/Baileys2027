@@ -229,6 +229,9 @@ export interface VoipClientOptions {
 	 * contesta desde este cliente. Ver `setIncomingCallHandler`.
 	 */
 	onIncomingCall?: VoipIncomingCallHandler
+	/** Interno: el router del pool despacha los nodos, no este cliente. */
+	pooled?: boolean
+	pthreadPoolSize?: number
 }
 
 /** Opciones de una llamada (individual o de grupo). */
@@ -969,6 +972,7 @@ export class VoipClient {
 	private _droppedIncomingCalls = new Map<string, number>()
 	/** Sesión entrante registrada al llegar el offer, antes de decidir. */
 	private _pendingIncoming = new Map<string, PendingIncomingSession>()
+	_poolReserved = false
 
 	constructor(config: VoipClientOptions = {}) {
 		this._config = config
@@ -1691,6 +1695,7 @@ export class VoipClient {
 		})
 		this._engine = new WasmEngine({
 			audioPlaybackLoop: this._config.receiveAudio !== false,
+			pthreadPoolSize: this._config.pthreadPoolSize,
 			callbacks: {
 				onSignalingXmpp: (peerJid, callId, xmlPayload) => {
 					this._log('[RTC WASM SIGNALING XMPP]', {
@@ -1764,94 +1769,98 @@ export class VoipClient {
 		}
 	}
 
+	/** Router del pool: procesa un nodo CB:call en este cliente. */
+	_handleCallNode(node: any): void {
+		const signaling = this._signaling
+		const engine = this._engine
+		if (!signaling || !engine) {
+			return
+		}
+
+		if (typeof engine.isInitialized === 'function' && !engine.isInitialized()) {
+			return
+		}
+
+		const { callId: nodeCallId, tag } = this._nodeCallInfo(node)
+		this._pruneIncomingCallMaps()
+		if (nodeCallId && this._droppedIncomingCalls.has(nodeCallId)) {
+			if (tag === 'terminate' || tag === 'reject') {
+				this._droppedIncomingCalls.delete(nodeCallId)
+			}
+
+			return
+		}
+
+		const incoming = parseVoipIncomingOffer(node)
+		if (incoming && this._incomingCallHandler) {
+			if (this._pendingIncoming.has(incoming.callId) || this._handledIncomingOffers.has(incoming.callId)) {
+				return
+			}
+
+			if (this._activeCall || this._pendingIncoming.size) {
+				// Una llamada por motor: el offer ajeno no entra
+				// al motor ni pisa la llamada/sesión en curso.
+				this._handledIncomingOffers.set(incoming.callId, Date.now())
+				this._droppedIncomingCalls.set(incoming.callId, Date.now())
+				return
+			}
+
+			this._handledIncomingOffers.set(incoming.callId, Date.now())
+			void this._handleIncomingOffer(node, incoming)
+			return
+		}
+
+		const pending = nodeCallId ? this._pendingIncoming.get(nodeCallId) : undefined
+		if (pending) {
+			if (tag === 'terminate' || tag === 'reject') {
+				pending.ended = true
+			}
+
+			// La cola de señalización conserva el orden de llegada:
+			// offer (ya encolado al registrar) -> transport/receipts.
+			void signaling.processIncomingCall(node, engine, nodeCallId)
+			return
+		}
+
+		void signaling.processIncomingCall(node, engine, this._activeCall?.callId ?? '')
+	}
+
+	/** Router del pool: procesa un receipt de llamada en este cliente. */
+	_handleReceiptNode(node: any): void {
+		if (!isCallReceiptNode(node)) {
+			return
+		}
+
+		const signaling = this._signaling
+		const engine = this._engine
+		if (!signaling || !engine) {
+			return
+		}
+
+		if (typeof engine.isInitialized === 'function' && !engine.isInitialized()) {
+			return
+		}
+
+		const { callId } = this._nodeCallInfo(node)
+		if (callId && this._droppedIncomingCalls.has(callId)) {
+			return
+		}
+
+		signaling.processIncomingReceipt(
+			node,
+			engine,
+			callId || this._activeCall?.callId || this.pendingIncomingCall?.callId || ''
+		)
+	}
+
 	private _bindSocketHandlers(): void {
-		if (!this._sock?.ws?.on) {
+		if (!this._sock?.ws?.on || this._config.pooled) {
 			return
 		}
 
 		this._detachSocketHandlers()
-		this._wsCallHandler = node => {
-			const signaling = this._signaling
-			const engine = this._engine
-			if (!signaling || !engine) {
-				return
-			}
-
-			if (typeof engine.isInitialized === 'function' && !engine.isInitialized()) {
-				return
-			}
-
-			const { callId: nodeCallId, tag } = this._nodeCallInfo(node)
-			this._pruneIncomingCallMaps()
-			if (nodeCallId && this._droppedIncomingCalls.has(nodeCallId)) {
-				if (tag === 'terminate' || tag === 'reject') {
-					this._droppedIncomingCalls.delete(nodeCallId)
-				}
-
-				return
-			}
-
-			const incoming = parseVoipIncomingOffer(node)
-			if (incoming && this._incomingCallHandler) {
-				if (this._pendingIncoming.has(incoming.callId) || this._handledIncomingOffers.has(incoming.callId)) {
-					return
-				}
-
-				if (this._activeCall || this._pendingIncoming.size) {
-					// Una llamada por motor: el offer ajeno no entra
-					// al motor ni pisa la llamada/sesión en curso.
-					this._handledIncomingOffers.set(incoming.callId, Date.now())
-					this._droppedIncomingCalls.set(incoming.callId, Date.now())
-					return
-				}
-
-				this._handledIncomingOffers.set(incoming.callId, Date.now())
-				void this._handleIncomingOffer(node, incoming)
-				return
-			}
-
-			const pending = nodeCallId ? this._pendingIncoming.get(nodeCallId) : undefined
-			if (pending) {
-				if (tag === 'terminate' || tag === 'reject') {
-					pending.ended = true
-				}
-
-				// La cola de señalización conserva el orden de llegada:
-				// offer (ya encolado al registrar) -> transport/receipts.
-				void signaling.processIncomingCall(node, engine, nodeCallId)
-				return
-			}
-
-			void signaling.processIncomingCall(node, engine, this._activeCall?.callId ?? '')
-		}
-
-		this._wsReceiptHandler = node => {
-			if (!isCallReceiptNode(node)) {
-				return
-			}
-
-			const signaling = this._signaling
-			const engine = this._engine
-			if (!signaling || !engine) {
-				return
-			}
-
-			if (typeof engine.isInitialized === 'function' && !engine.isInitialized()) {
-				return
-			}
-
-			const { callId } = this._nodeCallInfo(node)
-			if (callId && this._droppedIncomingCalls.has(callId)) {
-				return
-			}
-
-			signaling.processIncomingReceipt(
-				node,
-				engine,
-				callId || this._activeCall?.callId || this.pendingIncomingCall?.callId || ''
-			)
-		}
-
+		this._wsCallHandler = node => this._handleCallNode(node)
+		this._wsReceiptHandler = node => this._handleReceiptNode(node)
 		this._sock.ws.on('CB:call', this._wsCallHandler)
 		this._sock.ws.on('CB:receipt', this._wsReceiptHandler)
 	}
@@ -2312,6 +2321,248 @@ export class VoipClient {
 			this._capturePtr = 0
 		}
 	}
+}
+
+export interface VoipSessionManagerOptions extends VoipClientOptions {
+	/** Llamadas simultáneas en la misma sesión WhatsApp. Defecto 2, tope 4. */
+	maxConcurrentCalls?: number
+}
+
+/**
+ * Pool de motores VoIP aislados sobre el mismo socket: cada slot
+ * tiene su motor WASM, relay y feeder, y un router único despacha
+ * la señalización por callId al slot dueño. Así una llamada
+ * entrante puede contestarse mientras otra saliente sigue activa
+ * (una por motor), sin que los handlers CB:call se pisen.
+ */
+export class VoipSessionManager {
+	readonly clients: VoipClient[]
+	private _sock: SocketClient
+	private _log: (...args: any[]) => void
+	private _wsCallHandler: ((node: any) => void) | null = null
+	private _wsReceiptHandler: ((node: any) => void) | null = null
+
+	constructor(socket: SocketClient, config: VoipSessionManagerOptions = {}) {
+		this._sock = socket
+		this._log = typeof config.logger === 'function' ? config.logger : () => {}
+		const max = Math.max(1, Math.min(4, Math.round(config.maxConcurrentCalls ?? 2) || 2))
+		this.clients = Array.from(
+			{ length: max },
+			() =>
+				new VoipClient({
+					...config,
+					socket,
+					pooled: true,
+					pthreadPoolSize: config.pthreadPoolSize ?? Math.max(4, Math.floor(20 / max))
+				})
+		)
+	}
+
+	async connect(): Promise<void> {
+		// En serie: cada bridge envuelve keys/listeners del socket y
+		// en paralelo se pisaban al inicializar.
+		for (const client of this.clients) {
+			await client.connect()
+		}
+
+		this._bind()
+	}
+
+	async attach(socket: SocketClient): Promise<void> {
+		this._detach()
+		this._sock = socket
+		for (const client of this.clients) {
+			await client.attach(socket)
+		}
+
+		this._bind()
+	}
+
+	setIncomingCallHandler(handler: VoipIncomingCallHandler | null): void {
+		for (const client of this.clients) {
+			client.setIncomingCallHandler(handler)
+		}
+	}
+
+	get activeCalls(): ActiveCall[] {
+		return this.clients
+			.map(client => client.activeCall ?? client.pendingIncomingCall)
+			.filter((call): call is ActiveCall => !!call)
+	}
+
+	private _freeClient(): VoipClient | null {
+		return (
+			this.clients.find(client => !client.activeCall && !client.pendingIncomingCall && !client._poolReserved) ?? null
+		)
+	}
+
+	private async _withSlot<T extends ActiveCall>(run: (client: VoipClient) => Promise<T>): Promise<T> {
+		const client = this._freeClient()
+		if (!client) {
+			throw new Error('VOIP_POOL_BUSY: todas las sesiones VoIP están ocupadas')
+		}
+
+		client._poolReserved = true
+		try {
+			const call = await run(client)
+			call.once('ended', () => {
+				client._poolReserved = false
+			})
+			return call
+		} catch (err) {
+			client._poolReserved = false
+			throw err
+		}
+	}
+
+	async call(phoneNumber: string, opts: VoipCallOptions = {}): Promise<ActiveCall> {
+		return this._withSlot(client => client.call(phoneNumber, opts))
+	}
+
+	/** Llama a varios números a la vez; resultado por destino. */
+	async callMany(
+		phoneNumbers: string[],
+		opts: VoipCallOptions = {}
+	): Promise<Array<{ phoneNumber: string; call?: ActiveCall; error?: string }>> {
+		return Promise.all(
+			phoneNumbers.map(async phoneNumber => {
+				try {
+					const call = await this.call(phoneNumber, opts)
+					return { phoneNumber, call }
+				} catch (err: any) {
+					return { phoneNumber, error: String(err?.message || err) }
+				}
+			})
+		)
+	}
+
+	async callGroup(groupJid: string, opts: VoipGroupCallOptions = {}): Promise<ActiveCall> {
+		return this._withSlot(client => client.callGroup(groupJid, opts))
+	}
+
+	async joinGroupCall(invite: VoipCallInvite, opts: VoipCallOptions = {}): Promise<ActiveCall> {
+		return this._withSlot(client => client.joinGroupCall(invite, opts))
+	}
+
+	hangup(index = 0): boolean {
+		const call = this.activeCalls[index]
+		if (!call) {
+			return false
+		}
+
+		call.end()
+		return true
+	}
+
+	disconnect(): void {
+		this._detach()
+		for (const client of [...this.clients].reverse()) {
+			try {
+				client.disconnect()
+			} catch {}
+		}
+	}
+
+	private _ownerOf(callId: string): VoipClient | null {
+		if (!callId) {
+			return null
+		}
+
+		return (
+			this.clients.find(
+				client => client.activeCall?.callId === callId || client.pendingIncomingCall?.callId === callId
+			) ?? null
+		)
+	}
+
+	private _dispatchCall(node: any): void {
+		const child = Array.isArray(node?.content) ? node.content[0] : null
+		const callId = String(child?.attrs?.['call-id'] ?? child?.attrs?.call_id ?? '')
+		const owner = this._ownerOf(callId)
+		if (owner) {
+			owner._handleCallNode(node)
+			return
+		}
+
+		const incoming = parseVoipIncomingOffer(node)
+		if (incoming) {
+			const free = this._freeClient()
+			if (!free) {
+				this._log('[RTC POOL INCOMING DROPPED BUSY]', { isVideo: incoming.isVideo })
+				return
+			}
+
+			free._handleCallNode(node)
+			return
+		}
+
+		const actives = this.clients.filter(client => client.activeCall)
+		if (actives.length === 1) {
+			actives[0]!._handleCallNode(node)
+			return
+		}
+
+		this._log('[RTC POOL NODE DROPPED]', { tag: String(child?.tag ?? ''), actives: actives.length })
+	}
+
+	private _dispatchReceipt(node: any): void {
+		if (!isCallReceiptNode(node)) {
+			return
+		}
+
+		const child = Array.isArray(node?.content) ? node.content[0] : null
+		const callId = String(child?.attrs?.['call-id'] ?? child?.attrs?.call_id ?? '')
+		const owner = this._ownerOf(callId)
+		if (owner) {
+			owner._handleReceiptNode(node)
+			return
+		}
+
+		const actives = this.clients.filter(client => client.activeCall)
+		if (actives.length === 1) {
+			actives[0]!._handleReceiptNode(node)
+		}
+	}
+
+	private _bind(): void {
+		if (!this._sock?.ws?.on) {
+			return
+		}
+
+		this._detach()
+		this._wsCallHandler = node => this._dispatchCall(node)
+		this._wsReceiptHandler = node => this._dispatchReceipt(node)
+		this._sock.ws.on('CB:call', this._wsCallHandler)
+		this._sock.ws.on('CB:receipt', this._wsReceiptHandler)
+	}
+
+	private _detach(): void {
+		const ws = this._sock?.ws
+		try {
+			if (this._wsCallHandler) {
+				ws?.off?.('CB:call', this._wsCallHandler)
+			}
+		} catch {}
+
+		try {
+			if (this._wsReceiptHandler) {
+				ws?.off?.('CB:receipt', this._wsReceiptHandler)
+			}
+		} catch {}
+
+		this._wsCallHandler = null
+		this._wsReceiptHandler = null
+	}
+}
+
+/** Crea un pool VoIP y lo conecta al socket dado. */
+export const makeVoipSessionManager = async (
+	socket: SocketClient,
+	config: VoipSessionManagerOptions = {}
+): Promise<VoipSessionManager> => {
+	const manager = new VoipSessionManager(socket, config)
+	await manager.connect()
+	return manager
 }
 
 /** Crea un `VoipClient` y lo conecta al socket dado. */
