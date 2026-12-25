@@ -98,12 +98,13 @@ const makeClient = (handler: any) => {
 		processIncomingReceipt: jest.fn(() => order.push('receipt')),
 		waitForTerminateAck: jest.fn(async () => null)
 	}
-	const client: any = new VoipClient({ socket: { ws }, onIncomingCall: handler } as any)
+	const client: any = new VoipClient({ socket: { ws }, onIncomingCall: handler })
 	client._engine = engine
 	client._signaling = signaling
 	client._bindSocketHandlers()
 	return { client, ws, order, engine, signaling }
 }
+
 const tick = () => new Promise(r => setTimeout(r, 10))
 
 describe('incoming session ordering', () => {
