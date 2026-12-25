@@ -1,4 +1,6 @@
-import { normalizeVoipIncomingDecision, parseVoipIncomingOffer } from '../../Voip/index'
+import { jest } from '@jest/globals'
+import { EventEmitter } from 'events'
+import { normalizeVoipIncomingDecision, parseVoipIncomingOffer, VoipClient } from '../../Voip/index'
 
 describe('parseVoipIncomingOffer', () => {
 	it('extracts callId, peer and video flag from an offer node', () => {
@@ -60,5 +62,97 @@ describe('normalizeVoipIncomingDecision', () => {
 		expect(normalizeVoipIncomingDecision(undefined).action).toBe('ignore')
 		expect(normalizeVoipIncomingDecision(null).action).toBe('ignore')
 		expect(normalizeVoipIncomingDecision({ action: 'bogus' } as never).action).toBe('ignore')
+	})
+})
+
+const offerNode = (callId = 'CALL1') => ({
+	tag: 'call',
+	attrs: { from: 'peer@lid' },
+	content: [
+		{ tag: 'offer', attrs: { 'call-id': callId, participant: 'peer:0@lid' }, content: [{ tag: 'audio', attrs: {} }] }
+	]
+})
+const childNode = (tag: string, callId = 'CALL1') => ({
+	tag: 'call',
+	attrs: { from: 'peer@lid' },
+	content: [{ tag, attrs: { 'call-id': callId } }]
+})
+const receiptNode = (callId = 'CALL1') => ({
+	tag: 'receipt',
+	attrs: { from: 'peer@lid' },
+	content: [{ tag: 'offer', attrs: { 'call-id': callId } }]
+})
+
+const makeClient = (handler: any) => {
+	const ws = new EventEmitter()
+	const order: string[] = []
+	const engine = {
+		isInitialized: () => true,
+		acceptCall: jest.fn(() => 0),
+		endCall: jest.fn()
+	}
+	const signaling = {
+		processIncomingCall: jest.fn(async (node: any) => {
+			order.push(node.content[0].tag)
+		}),
+		processIncomingReceipt: jest.fn(() => order.push('receipt')),
+		waitForTerminateAck: jest.fn(async () => null)
+	}
+	const client: any = new VoipClient({ socket: { ws }, onIncomingCall: handler } as any)
+	client._engine = engine
+	client._signaling = signaling
+	client._bindSocketHandlers()
+	return { client, ws, order, engine, signaling }
+}
+const tick = () => new Promise(r => setTimeout(r, 10))
+
+describe('incoming session ordering', () => {
+	it('ingests offer first, then transport/receipt, and accepts after ReceivedCall', async () => {
+		let release!: (v: any) => void
+		const { client, ws, order, engine } = makeClient(() => new Promise(r => (release = r)))
+		ws.emit('CB:call', offerNode())
+		ws.emit('CB:call', childNode('transport'))
+		ws.emit('CB:receipt', receiptNode())
+		await tick()
+		expect(order).toEqual(['offer', 'transport', 'receipt'])
+		expect(client.pendingIncomingCall?.callId).toBe('CALL1')
+		client._handleCallEvent(16, JSON.stringify({ call_id: 'CALL1', call_info: { call_state: 3 } }))
+		release({ action: 'accept', playlist: ['x.mp3'], durationMs: 60000 })
+		await tick()
+		expect(engine.acceptCall).toHaveBeenCalledTimes(1)
+		expect(client.activeCall?.callId).toBe('CALL1')
+		expect(client.pendingIncomingCall).toBeNull()
+	})
+
+	it('does not accept if terminate arrives while deciding', async () => {
+		let release!: (v: any) => void
+		const { client, ws, engine } = makeClient(() => new Promise(r => (release = r)))
+		ws.emit('CB:call', offerNode())
+		ws.emit('CB:call', childNode('terminate'))
+		await tick()
+		release('accept')
+		await tick()
+		expect(engine.acceptCall).not.toHaveBeenCalled()
+		expect(client.activeCall).toBeNull()
+		expect(client.pendingIncomingCall).toBeNull()
+	})
+
+	it('ignore cleans locally without terminate, reject sends terminate', async () => {
+		const a = makeClient(async () => 'ignore')
+		a.ws.emit('CB:call', offerNode())
+		await tick()
+		expect(a.engine.endCall).toHaveBeenCalledWith(0, false)
+		const b = makeClient(async () => 'reject')
+		b.ws.emit('CB:call', offerNode())
+		await tick()
+		expect(b.engine.endCall).toHaveBeenCalledWith(0, true)
+	})
+
+	it('duplicate offer is not ingested twice', async () => {
+		const { ws, order } = makeClient(async () => 'ignore')
+		ws.emit('CB:call', offerNode())
+		ws.emit('CB:call', offerNode())
+		await tick()
+		expect(order).toEqual(['offer'])
 	})
 })
