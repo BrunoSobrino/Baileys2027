@@ -547,6 +547,21 @@ export class ActiveCall extends EventEmitter {
 		return this._state
 	}
 
+	/** Fija/reinicia el tope de duración (llamada entrante ya creada). */
+	_setDuration(durationMs?: number): void {
+		if (this._endTimer) {
+			clearTimeout(this._endTimer)
+			this._endTimer = null
+		}
+
+		if (durationMs !== undefined && durationMs > 0 && !this._ended) {
+			this._endTimer = setTimeout(() => {
+				this._debugLog('[RTC CALL DURATION TIMER]', { durationMs, state: this._state })
+				this.end()
+			}, durationMs)
+		}
+	}
+
 	end(): void {
 		this._debugLog('[RTC CALL END]', {
 			ended: this._ended,
@@ -855,6 +870,7 @@ export class ActiveCall extends EventEmitter {
 		}
 
 		this._state = state as CallStateValue
+		this.emit('state', this._state)
 		if (state === CallState.PreacceptReceived) {
 			this.emit('ringing')
 		} else if (state === CallState.Active) {
@@ -908,6 +924,13 @@ export class ActiveCall extends EventEmitter {
 	}
 }
 
+interface PendingIncomingSession {
+	incoming: VoipIncomingCall
+	call: ActiveCall
+	ended: boolean
+	createdAt: number
+}
+
 interface GroupCallMember {
 	id: string | undefined
 	pn: string | undefined
@@ -944,6 +967,8 @@ export class VoipClient {
 	private _handledIncomingOffers = new Map<string, number>()
 	/** Llamadas ignoradas/rechazadas: su señalización no entra al motor. */
 	private _droppedIncomingCalls = new Map<string, number>()
+	/** Sesión entrante registrada al llegar el offer, antes de decidir. */
+	private _pendingIncoming = new Map<string, PendingIncomingSession>()
 
 	constructor(config: VoipClientOptions = {}) {
 		this._config = config
@@ -976,6 +1001,11 @@ export class VoipClient {
 
 	get activeCall(): ActiveCall | null {
 		return this._activeCall
+	}
+
+	/** Llamada entrante registrada y aún sin aceptar/rechazar. */
+	get pendingIncomingCall(): ActiveCall | null {
+		return this._pendingIncoming.values().next().value?.call ?? null
 	}
 
 	/**
@@ -1039,7 +1069,27 @@ export class VoipClient {
 		void this._relay?.closeAll()
 	}
 
+	private _discardPendingIncoming(reason: string, sendTerminate = false): void {
+		if (!this._pendingIncoming.size) {
+			return
+		}
+
+		for (const session of this._pendingIncoming.values()) {
+			session.ended = true
+			this._droppedIncomingCalls.set(session.incoming.callId, Date.now())
+			session.call._forceEnd(reason)
+		}
+
+		this._pendingIncoming.clear()
+		if (!this._activeCall) {
+			try {
+				this._engine?.endCall?.(0, sendTerminate)
+			} catch {}
+		}
+	}
+
 	private _cleanupActiveCall(reason: string): void {
+		this._discardPendingIncoming(reason)
 		const hadActiveCall = !!this._activeCall
 		try {
 			this._activeCall?._forceEnd(reason)
@@ -1573,6 +1623,7 @@ export class VoipClient {
 			relayStats: this._relay?.getStats() ?? null,
 			listeners: this._listenerCounts()
 		})
+		this._discardPendingIncoming('disconnect')
 		this._activeCall?._forceEnd('disconnect')
 		this._activeCall = null
 		this._captureStartRequested = false
@@ -1705,6 +1756,14 @@ export class VoipClient {
 		this._wsReceiptHandler = null
 	}
 
+	private _nodeCallInfo(node: any): { callId: string; tag: string } {
+		const child = Array.isArray(node?.content) ? node.content[0] : null
+		return {
+			callId: String(child?.attrs?.['call-id'] ?? child?.attrs?.call_id ?? ''),
+			tag: String(child?.tag ?? '')
+		}
+	}
+
 	private _bindSocketHandlers(): void {
 		if (!this._sock?.ws?.on) {
 			return
@@ -1722,13 +1781,10 @@ export class VoipClient {
 				return
 			}
 
-			const child = Array.isArray(node?.content) ? node.content[0] : null
-			const nodeCallId = String(child?.attrs?.['call-id'] ?? child?.attrs?.call_id ?? '')
+			const { callId: nodeCallId, tag } = this._nodeCallInfo(node)
 			this._pruneIncomingCallMaps()
 			if (nodeCallId && this._droppedIncomingCalls.has(nodeCallId)) {
-				// Ignorada/rechazada por el autoresponder: su
-				// señalización no entra al motor (quedaba zombie).
-				if (child?.tag === 'terminate' || child?.tag === 'reject') {
+				if (tag === 'terminate' || tag === 'reject') {
 					this._droppedIncomingCalls.delete(nodeCallId)
 				}
 
@@ -1736,13 +1792,33 @@ export class VoipClient {
 			}
 
 			const incoming = parseVoipIncomingOffer(node)
-			if (incoming && this._incomingCallHandler && !this._activeCall) {
-				if (this._handledIncomingOffers.has(incoming.callId)) {
+			if (incoming && this._incomingCallHandler) {
+				if (this._pendingIncoming.has(incoming.callId) || this._handledIncomingOffers.has(incoming.callId)) {
+					return
+				}
+
+				if (this._activeCall || this._pendingIncoming.size) {
+					// Una llamada por motor: el offer ajeno no entra
+					// al motor ni pisa la llamada/sesión en curso.
+					this._handledIncomingOffers.set(incoming.callId, Date.now())
+					this._droppedIncomingCalls.set(incoming.callId, Date.now())
 					return
 				}
 
 				this._handledIncomingOffers.set(incoming.callId, Date.now())
 				void this._handleIncomingOffer(node, incoming)
+				return
+			}
+
+			const pending = nodeCallId ? this._pendingIncoming.get(nodeCallId) : undefined
+			if (pending) {
+				if (tag === 'terminate' || tag === 'reject') {
+					pending.ended = true
+				}
+
+				// La cola de señalización conserva el orden de llegada:
+				// offer (ya encolado al registrar) -> transport/receipts.
+				void signaling.processIncomingCall(node, engine, nodeCallId)
 				return
 			}
 
@@ -1764,7 +1840,16 @@ export class VoipClient {
 				return
 			}
 
-			signaling.processIncomingReceipt(node, engine, this._activeCall?.callId ?? '')
+			const { callId } = this._nodeCallInfo(node)
+			if (callId && this._droppedIncomingCalls.has(callId)) {
+				return
+			}
+
+			signaling.processIncomingReceipt(
+				node,
+				engine,
+				callId || this._activeCall?.callId || this.pendingIncomingCall?.callId || ''
+			)
 		}
 
 		this._sock.ws.on('CB:call', this._wsCallHandler)
@@ -1782,11 +1867,59 @@ export class VoipClient {
 		}
 	}
 
+	private _waitIncomingReady(call: ActiveCall, timeoutMs = 5000): Promise<boolean> {
+		const ready = (state: number): boolean =>
+			state === CallState.ReceivedCall ||
+			state === CallState.AcceptSent ||
+			state === CallState.AcceptReceived ||
+			state === CallState.Active
+		if (ready(call.state)) {
+			return Promise.resolve(true)
+		}
+
+		if (call._ended || call.state === CallState.Ending || call.state === CallState.ActiveElsewhere) {
+			return Promise.resolve(false)
+		}
+
+		return new Promise(resolve => {
+			const cleanup = (): void => {
+				clearTimeout(timer)
+				call.off('state', onState)
+				call.off('ended', onEnded)
+			}
+
+			const finish = (ok: boolean): void => {
+				cleanup()
+				resolve(ok)
+			}
+
+			const onState = (state: number): void => {
+				if (ready(state)) {
+					finish(true)
+				} else if (state === CallState.Ending || state === CallState.ActiveElsewhere) {
+					finish(false)
+				}
+			}
+
+			const onEnded = (): void => finish(false)
+
+			const timer = setTimeout(() => finish(false), timeoutMs)
+			if (typeof timer.unref === 'function') {
+				timer.unref()
+			}
+
+			call.on('state', onState)
+			call.once('ended', onEnded)
+		})
+	}
+
 	/**
-	 * Offer entrante con autoresponder: el handler decide y recién
-	 * ahí el offer entra al motor (accept/reject) o se descarta
-	 * (ignore, sigue timbrando en otros dispositivos). Sin JIDs ni
-	 * callIds en el log: solo acción y si era vídeo/grupo.
+	 * Offer entrante con autoresponder: la sesión se registra y el
+	 * offer entra al motor de inmediato (preaccept del motor), en
+	 * paralelo a la decisión del handler. Antes se esperaba la
+	 * decisión con el offer retenido y los transport/receipts se
+	 * encolaban antes que el offer: orden invertido y el motor no
+	 * concretaba la llamada. Sin JIDs ni callIds en el log.
 	 */
 	private async _handleIncomingOffer(node: any, incoming: VoipIncomingCall): Promise<void> {
 		const signaling = this._signaling
@@ -1796,27 +1929,81 @@ export class VoipClient {
 			return
 		}
 
-		let decision: ReturnType<typeof normalizeVoipIncomingDecision>
-		try {
-			decision = normalizeVoipIncomingDecision(await handler(incoming))
-		} catch (err: any) {
-			this._log('[RTC INCOMING HANDLER ERROR]', err?.message || err)
-			decision = normalizeVoipIncomingDecision('ignore')
+		const call = new ActiveCall(incoming.callId, engine, 0)
+		call.incoming = true
+		call.peerJid = incoming.peerJid
+		call.groupJid = incoming.groupJid
+		this._wireTerminateWaiter(call)
+		const session: PendingIncomingSession = { incoming, call, ended: false, createdAt: Date.now() }
+		this._pendingIncoming.set(incoming.callId, session)
+		this._log('[RTC INCOMING OFFER REGISTERED]', {
+			isVideo: incoming.isVideo,
+			isGroup: !!incoming.groupJid
+		})
+
+		// Ingesta inmediata: encola el offer antes que cualquier
+		// transport/receipt posterior de esta llamada.
+		const ingest = signaling.processIncomingCall(node, engine, incoming.callId)
+		let decisionTimer: ReturnType<typeof setTimeout> | null = null
+		const decisionPromise = Promise.race([
+			Promise.resolve()
+				.then(() => handler(incoming))
+				.then(decision => normalizeVoipIncomingDecision(decision))
+				.catch((err: any) => {
+					this._log('[RTC INCOMING HANDLER ERROR]', err?.message || err)
+					return normalizeVoipIncomingDecision('ignore')
+				}),
+			new Promise<ReturnType<typeof normalizeVoipIncomingDecision>>(resolve => {
+				decisionTimer = setTimeout(() => {
+					this._log('[RTC INCOMING DECISION TIMEOUT]', { waitedMs: Date.now() - session.createdAt })
+					resolve(normalizeVoipIncomingDecision('ignore'))
+				}, 20000)
+				if (typeof decisionTimer.unref === 'function') {
+					decisionTimer.unref()
+				}
+			})
+		])
+		const [decision] = await Promise.all([decisionPromise, ingest.catch(() => undefined)])
+		if (decisionTimer) {
+			clearTimeout(decisionTimer)
 		}
 
 		this._log('[RTC INCOMING OFFER]', {
 			action: decision.action,
 			isVideo: incoming.isVideo,
 			isGroup: !!incoming.groupJid,
+			state: call.state,
+			ended: session.ended || call._ended,
 			hasActiveCall: !!this._activeCall
 		})
-		if (decision.action === 'ignore' || this._activeCall) {
-			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+		if (this._pendingIncoming.get(incoming.callId) !== session) {
 			return
 		}
 
-		await signaling.processIncomingCall(node, engine, incoming.callId)
+		if (session.ended || call._ended || call.state === CallState.Ending || call.state === CallState.ActiveElsewhere) {
+			this._pendingIncoming.delete(incoming.callId)
+			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			call._forceEnd('remote_end_before_decision')
+			return
+		}
+
+		if (decision.action === 'ignore' || this._activeCall) {
+			this._pendingIncoming.delete(incoming.callId)
+			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			try {
+				// Limpieza local sin terminate: sigue timbrando en
+				// los demás dispositivos del usuario.
+				engine.endCall(0, false)
+			} catch (err: any) {
+				this._log('[RTC INCOMING IGNORE ERROR]', err?.message || err)
+			}
+
+			call._forceEnd('ignored')
+			return
+		}
+
 		if (decision.action === 'reject') {
+			this._pendingIncoming.delete(incoming.callId)
 			this._droppedIncomingCalls.set(incoming.callId, Date.now())
 			try {
 				engine.endCall(0, true)
@@ -1824,14 +2011,11 @@ export class VoipClient {
 				this._log('[RTC INCOMING REJECT ERROR]', err?.message || err)
 			}
 
+			call._forceEnd('rejected')
 			return
 		}
 
 		const opts = decision.opts
-		const call = new ActiveCall(incoming.callId, engine, opts.durationMs ?? 0)
-		call.incoming = true
-		call.peerJid = incoming.peerJid
-		call.groupJid = incoming.groupJid
 		call._audioSource = opts.audioSource ?? 'silence'
 		call._audioStartDelayMs = Number(opts.audioStartDelayMs ?? opts.audioDelayMs ?? 1800) || 0
 		call._playlist = Array.isArray(opts.playlist) ? opts.playlist.filter(Boolean) : []
@@ -1840,8 +2024,17 @@ export class VoipClient {
 		call._video = !!(opts.video ?? opts.isVideo)
 		call._videoSource = opts.videoSource ?? 'black'
 		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
+		call._setDuration(opts.durationMs ?? 0)
+
+		const ready = await this._waitIncomingReady(call)
+		this._log('[RTC INCOMING READY]', { ready, state: call.state })
+		if (this._pendingIncoming.get(incoming.callId) !== session || session.ended || call._ended) {
+			this._pendingIncoming.delete(incoming.callId)
+			return
+		}
+
+		this._pendingIncoming.delete(incoming.callId)
 		this._activeCall = call
-		this._wireTerminateWaiter(call)
 		call.once('ended', () => {
 			if (this._activeCall === call) {
 				this._activeCall = null
@@ -1850,7 +2043,7 @@ export class VoipClient {
 		})
 		try {
 			const result = engine.acceptCall(decision.isMicEnabled, call._video)
-			this._log('[RTC INCOMING ACCEPT RESULT]', result ?? null)
+			this._log('[RTC INCOMING ACCEPT RESULT]', { result: result ?? null, ready, state: call.state })
 			try {
 				decision.onAccepted?.(call)
 			} catch (err: any) {
@@ -1872,7 +2065,6 @@ export class VoipClient {
 			hasData: !!eventData,
 			dataLength: eventData?.length || 0
 		})
-		const call = this._activeCall
 		let parsed: any
 		if (eventData) {
 			try {
@@ -1882,6 +2074,10 @@ export class VoipClient {
 
 		const info = parsed?.call_info ?? parsed?.callInfo ?? {}
 		const eventCallId = parsed?.call_id ?? parsed?.callId ?? info.call_id ?? info.callId
+		const pending = eventCallId
+			? this._pendingIncoming.get(String(eventCallId))
+			: this._pendingIncoming.values().next().value
+		const call = this._activeCall ?? pending?.call ?? null
 		if (call?.callId && eventCallId && String(eventCallId) !== call.callId) {
 			return
 		}
@@ -1894,7 +2090,7 @@ export class VoipClient {
 			}
 
 			call?._updateState(callState)
-			if (callState === CallState.Active && call) {
+			if (callState === CallState.Active && call && this._activeCall === call) {
 				this._captureStartRequested = true
 				setTimeout(() => {
 					if (this._activeCall !== call || call.state !== CallState.Active) {
@@ -1917,6 +2113,10 @@ export class VoipClient {
 				// terminate salga y llegue su ack (o gracia/timeout).
 				call._remoteEndDuringEnding()
 			} else {
+				if (pending && call === pending.call) {
+					pending.ended = true
+				}
+
 				call?._forceEnd('remote_end')
 			}
 		}
