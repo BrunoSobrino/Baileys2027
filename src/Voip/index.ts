@@ -1887,10 +1887,12 @@ export class VoipClient {
 				call.off('state', onState)
 				call.off('ended', onEnded)
 			}
+
 			const finish = (ok: boolean): void => {
 				cleanup()
 				resolve(ok)
 			}
+
 			const onState = (state: number): void => {
 				if (ready(state)) {
 					finish(true)
@@ -1898,7 +1900,9 @@ export class VoipClient {
 					finish(false)
 				}
 			}
+
 			const onEnded = (): void => finish(false)
+
 			const timer = setTimeout(() => finish(false), timeoutMs)
 			if (typeof timer.unref === 'function') {
 				timer.unref()
