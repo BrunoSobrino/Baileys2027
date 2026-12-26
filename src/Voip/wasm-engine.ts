@@ -171,6 +171,8 @@ export interface WasmEngineConfig {
 	enableLogs?: boolean
 	/** Loop que pide audio entrante al WASM cada 16 ms. Sin oyente de audio es CPU pura sobre el socket del bot. */
 	audioPlaybackLoop?: boolean
+	/** Workers pthread del motor. En pool se reparte entre motores. */
+	pthreadPoolSize?: number
 	options?: WasmEngineOptions
 	callbacks?: WasmEngineCallbacks
 }
@@ -493,6 +495,7 @@ export class WasmEngine {
 	#wasmMemory: WebAssembly.Memory | null = null
 	#removeRunDependencyCallback: ((dep: string) => void) | null = null
 	#workersLoadedCount = 0
+	#pthreadPoolSize: number
 	#audioPlaybackLoopInterval: ReturnType<typeof setInterval> | null = null
 	#audioPlaybackBuffer: number | null = null
 	#isPlaybackActive = false
@@ -504,6 +507,10 @@ export class WasmEngine {
 	#loaderCode = ''
 
 	constructor(config: WasmEngineConfig = {}) {
+		this.#pthreadPoolSize = Math.max(
+			2,
+			Math.min(PTHREAD_POOL_SIZE, Math.round(config.pthreadPoolSize ?? PTHREAD_POOL_SIZE) || PTHREAD_POOL_SIZE)
+		)
 		const basePath = config.resourcesPath
 			? path.isAbsolute(config.resourcesPath)
 				? config.resourcesPath
@@ -1274,7 +1281,7 @@ export class WasmEngine {
 	}
 
 	async #initPThreadPool(): Promise<void> {
-		for (let i = 0; i < PTHREAD_POOL_SIZE; i += 1) {
+		for (let i = 0; i < this.#pthreadPoolSize; i += 1) {
 			this.#allocateUnusedWorker()
 		}
 	}
@@ -1285,7 +1292,7 @@ export class WasmEngine {
 				if (msg?.cmd === 'loaded') {
 					worker.removeMessageListener('cmd', loadedHandler)
 					this.#workersLoadedCount += 1
-					if (this.#workersLoadedCount >= PTHREAD_POOL_SIZE && this.#removeRunDependencyCallback) {
+					if (this.#workersLoadedCount >= this.#pthreadPoolSize && this.#removeRunDependencyCallback) {
 						this.#removeRunDependencyCallback('loading-workers')
 					}
 
@@ -1742,7 +1749,7 @@ export class WasmEngine {
 			wrapNativeSuper: (Class: any) => Class
 		}
 		const addRunDependency = (dep: string): void => {
-			if (dep === 'loading-workers' && this.#workersLoadedCount >= PTHREAD_POOL_SIZE) {
+			if (dep === 'loading-workers' && this.#workersLoadedCount >= this.#pthreadPoolSize) {
 				setImmediate(() => this.#removeRunDependencyCallback?.(dep))
 			}
 		}
@@ -1772,11 +1779,9 @@ export class WasmEngine {
 		selfObj.self = selfObj
 		selfObj.window = selfObj
 		selfObj.globalThis = selfObj
-		if (typeof global !== 'undefined') {
-			const nodeGlobal = globalThis as unknown as Record<string, unknown>
-			nodeGlobal.WhatsAppVoipWasmCallbacks = wasmCallbacks
-			nodeGlobal.WhatsAppVoipWasmWorkerCompatibleCallbacks = wasmCallbacks
-		}
+		// Sin escribir callbacks en globalThis: con varios motores
+		// (pool) el último pisaba los del primero. Cada motor los
+		// lleva en su contexto vm (selfObj/context de abajo).
 
 		const context = vm.createContext({
 			self: selfObj,
