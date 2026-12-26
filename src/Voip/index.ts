@@ -41,7 +41,7 @@ export { VideoFeeder, VIDEO_FORMAT_I420 } from './video-feeder.js'
 export { AudioFeeder } from './audio-feeder.js'
 // Extra frente al `index.js` de Elaina (que no los re-exporta): las piezas
 // internas del bloque, útiles para pruebas e integración.
-export { SignalingBridge } from './signaling.js'
+export { buildVoipIncomingStanza, SignalingBridge } from './signaling.js'
 export type { VoipOfferAck } from './signaling.js'
 export { WasmEngine, normalizePeerPlatform } from './wasm-engine.js'
 export { RelayRtcTransport } from './relay-transport.js'
@@ -1728,13 +1728,21 @@ export class VoipClient {
 			this._sock.user?.id ||
 			this._sock.user?.jid
 		const selfPnJid = toBareJid(selfPnJidRaw)
-		const selfLidJid = this._sock.authState?.creds?.me?.lid || this._sock.authState?.creds?.me?.lidJid || ''
+		const selfLidJid = toBareJid(this._sock.authState?.creds?.me?.lid || this._sock.authState?.creds?.me?.lidJid || '')
 		if (!selfPnJid) {
 			throw new Error('Tidak bisa membaca JID bot dari socket utama.')
 		}
 
-		this._log('[RTC SELF JID]', { hasSelfPn: !!selfPnJid, hasSelfLid: !!selfLidJid })
-		this._engine.initVoipStack(selfPnJid, selfPnJid, selfLidJid)
+		// selfJid es el dispositivo propio (con :device); pasar el PN
+		// pelado hacía que el motor no reconociera el offer entrante
+		// dirigido a este dispositivo y nunca llegaba ReceivedCall.
+		const selfDeviceJid = String(selfPnJidRaw || selfPnJid)
+		this._log('[RTC SELF JID]', {
+			hasSelfPn: !!selfPnJid,
+			hasSelfLid: !!selfLidJid,
+			selfHasDevice: selfDeviceJid.includes(':')
+		})
+		this._engine.initVoipStack(selfDeviceJid, selfPnJid, selfLidJid ?? '')
 		await this._engine.waitForVoipStackReady()
 		try {
 			this._engine.updateNetworkMedium(2, 0)
