@@ -125,6 +125,69 @@ export const buildVoipIncomingStanza = (node: BinaryNode, child: BinaryNode): Bi
 	content: [child]
 })
 
+/**
+ * Variantes de ingesta del offer entrante. En vivo (2026-12-25) el
+ * motor descartó en silencio la variante 1: offer registrado, enc
+ * descifrado, platform correcto, pero nunca ReceivedCall ni
+ * preaccept. Como el descarte no trae error, si no hay ReceivedCall
+ * en ~1.5 s se reingiere el mismo offer (sigue timbrando) con otra
+ * forma de stanza/peer hasta que una entre:
+ * 1 stanza completa + peer dispositivo (actual)
+ * 2 stanza completa + peer pelón (creator/from)
+ * 3 stanza completa + peer caller_pn pelón
+ * 4 hijo offer solo + peer dispositivo
+ * 5 stanza completa, enc sin attrs + peer pelón
+ * 6 stanza completa, attrs padre mínimos + caller_pn dispositivo
+ */
+export type VoipIncomingOfferVariant = 1 | 2 | 3 | 4 | 5 | 6
+
+export const VOIP_INCOMING_OFFER_VARIANTS: VoipIncomingOfferVariant[] = [1, 2, 3, 4, 5, 6]
+
+const cloneNodeDeep = (node: BinaryNode): BinaryNode => ({
+	tag: node.tag,
+	attrs: { ...(node.attrs ?? {}) },
+	...(Array.isArray(node.content)
+		? { content: node.content.map(child => cloneNodeDeep(child as BinaryNode)) }
+		: node.content !== undefined
+			? { content: node.content }
+			: {})
+})
+
+export const buildVoipIncomingVariant = (
+	node: BinaryNode,
+	child: BinaryNode,
+	variant: VoipIncomingOfferVariant
+): BinaryNode => {
+	if (variant === 4) {
+		return cloneNodeDeep(child)
+	}
+
+	const offer = cloneNodeDeep(child)
+	if (variant === 5 && Array.isArray(offer.content)) {
+		for (const grandChild of offer.content as BinaryNode[]) {
+			if (grandChild.tag === 'enc') {
+				// El enc ya va descifrado (callKey cruda de 32 bytes);
+				// sus attrs type/v/count describen el cifrado Signal
+				// original y pueden hacer que el motor lo rechace.
+				grandChild.attrs = {}
+			}
+		}
+	}
+
+	if (variant === 6) {
+		const attrs: Record<string, string> = {}
+		for (const key of ['from', 'id', 'platform', 'version']) {
+			if (node.attrs?.[key] !== undefined) {
+				attrs[key] = node.attrs[key]
+			}
+		}
+
+		return { tag: node.tag, attrs, content: [offer] }
+	}
+
+	return buildVoipIncomingStanza(node, offer)
+}
+
 type JidDecodeFn = BaileysModule['jidDecode']
 type JidEncodeFn = BaileysModule['jidEncode']
 
@@ -461,6 +524,24 @@ export class SignalingBridge {
 	private _remoteObfuscatedPeerByCallId = new Map<string, string>()
 	private _remoteXmppRoutePeerByCallId = new Map<string, string>()
 	private _incomingCallPeerById = new Map<string, string>()
+	private _incomingOfferContexts = new Map<
+		string,
+		{
+			node: BinaryNode
+			child: BinaryNode
+			platform: string
+			appVersion: string
+			epochId: string
+			timestamp: string
+			offline: boolean
+			routedPeerJid: string
+			callbackPeerJid: string
+			creatorJid: string
+			callerPnJid: string
+			tcToken?: Buffer
+			at: number
+		}
+	>()
 	private _outgoingSignalingQueue: Promise<void> = Promise.resolve()
 	private _incomingSignalingQueue: Promise<void> = Promise.resolve()
 	private _offerAckWaiters = new Map<string, Array<(ack: VoipOfferAck) => void>>()
@@ -794,6 +875,68 @@ export class SignalingBridge {
 				this._log('[RTC INCOMING CALL ERROR]', err?.stack || err?.message || err)
 			})
 		return this._incomingSignalingQueue
+	}
+
+	/**
+	 * Reingiere el offer guardado con otra variante de stanza/peer.
+	 * Solo si la variante anterior no produjo ReceivedCall: el motor
+	 * descarta en silencio y el offer sigue válido mientras timbra.
+	 */
+	reingestIncomingOffer(callId: string, voip: WasmEngine, variant: VoipIncomingOfferVariant): Promise<boolean> {
+		const queued = this._incomingSignalingQueue
+			.then(() => {
+				const context = this._incomingOfferContexts.get(callId)
+				if (!context || Date.now() - context.at > 60000) {
+					return false
+				}
+
+				if (!voip || (typeof voip.isInitialized === 'function' && !voip.isInitialized())) {
+					return false
+				}
+
+				const baileys = this._requireBaileys()
+				const payloadNode = buildVoipIncomingVariant(context.node, context.child, variant)
+				const bareCreator = this._toBareJid(context.creatorJid || context.callbackPeerJid)
+				const bareCallerPn = context.callerPnJid ? this._toBareJid(context.callerPnJid) : ''
+				const peerJid =
+					variant === 2 || variant === 5
+						? bareCreator || context.routedPeerJid
+						: variant === 3
+							? bareCallerPn || bareCreator || context.routedPeerJid
+							: variant === 6
+								? bareCallerPn
+									? this._toCallDeviceJid(bareCallerPn)
+									: context.routedPeerJid
+								: context.routedPeerJid
+				this._log('[RTC OFFER PEER]', {
+					variant,
+					peerServer: jidServerOf(peerJid),
+					peerHasDevice: this._hasConcreteDevice(peerJid),
+					tcTokenLength: context.tcToken?.length ?? 0
+				})
+				voip.handleSignalingOffer({
+					payload: Buffer.from(baileys.encodeBinaryNode(payloadNode)).toString('base64'),
+					peerPlatform: context.platform || '0',
+					peerAppVersion: context.appVersion,
+					epochId: context.epochId,
+					timestamp: context.timestamp,
+					isOffline: context.offline,
+					isOfferNotContact: false,
+					peerJid,
+					tcToken: context.tcToken
+				})
+				return true
+			})
+			.catch(err => {
+				this._log('[RTC OFFER VARIANT ERROR]', { variant, message: err?.message || String(err) })
+				return false
+			})
+		this._incomingSignalingQueue = queued.then(() => undefined)
+		return queued
+	}
+
+	clearIncomingOfferContext(callId: string): void {
+		this._incomingOfferContexts.delete(callId)
 	}
 
 	processIncomingReceipt(node: BinaryNode, voip: WasmEngine, activeCallId: string): void {
@@ -1503,7 +1646,10 @@ export class SignalingBridge {
 				creatorServer: jidServerOf(String(voipChild.attrs['call-creator'] ?? '')),
 				hasCallerPn: !!voipChild.attrs.caller_pn,
 				encType: encChild?.attrs?.type ?? null,
-				encLength: encChild?.content instanceof Uint8Array ? encChild.content.length : null
+				encLength: encChild?.content instanceof Uint8Array ? encChild.content.length : null,
+				childTags: getAllBinaryNodeChildren(voipChild).map(child => child.tag),
+				destinationCount: getAllBinaryNodeChildren(voipChild).filter(child => child.tag === 'destination').length,
+				offerAttrKeys: Object.keys(voipChild.attrs ?? {})
 			})
 		}
 
@@ -1545,6 +1691,32 @@ export class SignalingBridge {
 			return
 		}
 
+		if (usableNode.tag === 'offer' && callIdForRouting) {
+			// Contexto para reingestar variantes si el motor descarta
+			// esta forma sin ReceivedCall (ver buildVoipIncomingVariant).
+			this._incomingOfferContexts.set(callIdForRouting, {
+				node,
+				child: usableNode,
+				platform,
+				appVersion: String(appVersion ?? ''),
+				epochId: String(epochId ?? '0'),
+				timestamp: String(timestamp ?? '0'),
+				offline,
+				routedPeerJid,
+				callbackPeerJid,
+				creatorJid: String(voipChild.attrs['call-creator'] ?? ''),
+				callerPnJid: String(voipChild.attrs.caller_pn ?? ''),
+				tcToken,
+				at: Date.now()
+			})
+			this._log('[RTC OFFER PEER]', {
+				variant: 1,
+				peerServer: jidServerOf(routedPeerJid),
+				peerHasDevice: this._hasConcreteDevice(routedPeerJid),
+				tcTokenLength: tcToken?.length ?? 0
+			})
+		}
+
 		switch (usableNode.tag) {
 			case 'offer':
 				voip.handleSignalingOffer({
@@ -1580,6 +1752,7 @@ export class SignalingBridge {
 					tcToken
 				})
 				if (callIdForRouting && (usableNode.tag === 'terminate' || usableNode.tag === 'reject')) {
+					this._incomingOfferContexts.delete(callIdForRouting)
 					this._incomingCallPeerById.delete(callIdForRouting)
 					this._remoteDevicePeerByCallId.delete(callIdForRouting)
 					this._remoteObfuscatedPeerByCallId.delete(callIdForRouting)

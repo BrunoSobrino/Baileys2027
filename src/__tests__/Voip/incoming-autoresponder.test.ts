@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import {
 	buildVoipIncomingStanza,
+	buildVoipIncomingVariant,
 	normalizePeerPlatform,
 	normalizeVoipIncomingDecision,
 	parseVoipIncomingOffer,
@@ -208,5 +209,60 @@ describe('buildVoipIncomingStanza', () => {
 		expect(stanza.tag).toBe('call')
 		expect(stanza.attrs).toEqual({ from: 'peer@lid', version: '2', platform: 'android', id: 'STANZA1' })
 		expect(stanza.content).toEqual([child])
+	})
+})
+
+describe('buildVoipIncomingVariant', () => {
+	const node: any = {
+		tag: 'call',
+		attrs: { from: 'peer@lid', version: '2.26.49.97', platform: 'android', id: 'S1', notify: 'x', e: '0', t: '123' },
+		content: []
+	}
+	const child: any = {
+		tag: 'offer',
+		attrs: { 'call-id': 'CALL1', 'call-creator': 'peer@lid', caller_pn: '521111@s.whatsapp.net' },
+		content: [
+			{ tag: 'audio', attrs: { enc: 'opus', rate: '16000' } },
+			{ tag: 'enc', attrs: { v: '2', type: 'msg', count: '0' }, content: new Uint8Array(32) }
+		]
+	}
+
+	it('variant 1 is the full stanza, variant 4 the bare offer child', () => {
+		expect(buildVoipIncomingVariant(node, child, 1).tag).toBe('call')
+		expect(buildVoipIncomingVariant(node, child, 4).tag).toBe('offer')
+	})
+
+	it('variant 5 strips enc attrs without mutating the original', () => {
+		const stanza: any = buildVoipIncomingVariant(node, child, 5)
+		const enc = stanza.content[0].content.find((c: any) => c.tag === 'enc')
+		expect(enc.attrs).toEqual({})
+		expect(child.content[1].attrs.type).toBe('msg')
+	})
+
+	it('variant 6 keeps only minimal parent attrs', () => {
+		const stanza: any = buildVoipIncomingVariant(node, child, 6)
+		expect(Object.keys(stanza.attrs).sort()).toEqual(['from', 'id', 'platform', 'version'])
+	})
+})
+
+describe('incoming offer variant retry', () => {
+	it('reingests variants until ReceivedCall, then accepts', async () => {
+		const { client, ws, engine, signaling } = makeClient(async () => 'accept', {
+			incomingReadyTimeoutMs: 600
+		})
+		const tried: number[] = []
+		;(signaling as any).reingestIncomingOffer = jest.fn(async (_callId: string, _engine: any, variant: number) => {
+			tried.push(variant)
+			if (variant === 3) {
+				client._handleCallEvent(16, JSON.stringify({ call_id: 'CALL1', call_info: { call_state: 3 } }))
+			}
+
+			return true
+		})
+		ws.emit('CB:call', offerNode())
+		await new Promise(r => setTimeout(r, 500))
+		expect(tried).toEqual([2, 3])
+		expect(engine.acceptCall).toHaveBeenCalledTimes(1)
+		expect(client.activeCall?.callId).toBe('CALL1')
 	})
 })
