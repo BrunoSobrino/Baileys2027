@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import {
+	buildVoipIncomingStanza,
 	normalizePeerPlatform,
 	normalizeVoipIncomingDecision,
 	parseVoipIncomingOffer,
@@ -186,5 +187,26 @@ describe('incoming not ready cleanup', () => {
 		expect(engine.endCall).toHaveBeenCalledWith(0, false)
 		expect(client.activeCall).toBeNull()
 		expect(client.pendingIncomingCall).toBeNull()
+	})
+})
+
+describe('buildVoipIncomingStanza', () => {
+	it('wraps the decrypted offer in the full call stanza', () => {
+		const child: any = {
+			tag: 'offer',
+			attrs: { 'call-id': 'CALL1' },
+			content: [{ tag: 'enc', attrs: {}, content: new Uint8Array(32) }]
+		}
+		const stanza = buildVoipIncomingStanza(
+			{
+				tag: 'call',
+				attrs: { from: 'peer@lid', version: '2', platform: 'android', id: 'STANZA1' },
+				content: [child]
+			} as any,
+			child
+		)
+		expect(stanza.tag).toBe('call')
+		expect(stanza.attrs).toEqual({ from: 'peer@lid', version: '2', platform: 'android', id: 'STANZA1' })
+		expect(stanza.content).toEqual([child])
 	})
 })

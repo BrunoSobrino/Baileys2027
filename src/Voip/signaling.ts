@@ -113,6 +113,18 @@ const parseCountAttr = (value: unknown, fallback = 0): number => {
 	return Number.isFinite(parsed) ? parsed : fallback
 }
 
+/**
+ * El motor espera la stanza completa `<call ...><offer/></call>`
+ * (b64Stanza), no solo el hijo: sin los attrs del padre
+ * (from/version/platform/id) descarta el offer en silencio y nunca
+ * llega ReceivedCall. El hijo usable ya trae el `enc` descifrado.
+ */
+export const buildVoipIncomingStanza = (node: BinaryNode, child: BinaryNode): BinaryNode => ({
+	tag: node.tag,
+	attrs: { ...(node.attrs ?? {}) },
+	content: [child]
+})
+
 type JidDecodeFn = BaileysModule['jidDecode']
 type JidEncodeFn = BaileysModule['jidEncode']
 
@@ -1475,22 +1487,40 @@ export class SignalingBridge {
 		const timestamp = voipChild.attrs.t ?? node.attrs.t ?? '0'
 		const offline = !!(voipChild.attrs.offline ?? node.attrs.offline)
 		if (voipChild.tag === 'transport' || voipChild.tag === 'offer') {
-			this._log(`[RTC ${String(voipChild.tag).toUpperCase()} IN]`, {
-				...summarizeVoipSignalingNode(voipChild),
-				parentAttrKeys: Object.keys(node.attrs ?? {}),
+			const encChild = getBinaryNodeChild(voipChild, 'enc')
+			// Log compacto primero: el resumen largo se truncaba en el
+			// archivo de debug y se perdían platform/enc justo al final.
+			this._log(`[RTC ${String(voipChild.tag).toUpperCase()} INGEST]`, {
 				platform: platform.replace(/[^a-z0-9._-]/gi, '').slice(0, 24) || null,
-				hasVersion: !!appVersion,
+				version:
+					String(appVersion)
+						.replace(/[^a-z0-9._-]/gi, '')
+						.slice(0, 24) || null,
 				hasEpoch: epochId !== '0',
-				hasTimestamp: timestamp !== '0'
+				hasTimestamp: timestamp !== '0',
+				parentAttrKeys: Object.keys(node.attrs ?? {}),
+				fromServer: jidServerOf(callbackPeerJid),
+				creatorServer: jidServerOf(String(voipChild.attrs['call-creator'] ?? '')),
+				hasCallerPn: !!voipChild.attrs.caller_pn,
+				encType: encChild?.attrs?.type ?? null,
+				encLength: encChild?.content instanceof Uint8Array ? encChild.content.length : null
 			})
 		}
 
 		let usableNode = voipChild
 		if (getBinaryNodeChild(voipChild, 'enc')) {
-			usableNode = await this._maybeDecryptEnc(voipChild, senderDeviceJid)
+			usableNode = await this._maybeDecryptEnc(voipChild, [
+				senderDeviceJid,
+				callbackPeerJid,
+				String(voipChild.attrs['call-creator'] ?? ''),
+				String(voipChild.attrs.caller_pn ?? '')
+			])
 		}
 
-		const b64 = Buffer.from(encodeBinaryNode(usableNode)).toString('base64')
+		// Offer: stanza completa. Resto (transport/terminate/ack):
+		// hijo tal cual, que es lo que ya funciona en llamada activa.
+		const payloadNode = usableNode.tag === 'offer' ? buildVoipIncomingStanza(node, usableNode) : usableNode
+		const b64 = Buffer.from(encodeBinaryNode(payloadNode)).toString('base64')
 		const storedPeerJid = callIdForRouting ? this._incomingCallPeerById.get(callIdForRouting) : undefined
 		let mappedRemoteDeviceJid = callIdForRouting ? this._remoteDevicePeerByCallId.get(callIdForRouting) : undefined
 		if (callIdForRouting && (callbackPeerJid || senderDeviceJid)) {
@@ -1593,7 +1623,7 @@ export class SignalingBridge {
 		})
 	}
 
-	private async _maybeDecryptEnc(voipNode: BinaryNode, peerJid: string): Promise<BinaryNode> {
+	private async _maybeDecryptEnc(voipNode: BinaryNode, peerJids: string | string[]): Promise<BinaryNode> {
 		const baileys = this._requireBaileys()
 		const { getBinaryNodeChild, unpadRandomMax16, proto } = baileys
 		const enc = getBinaryNodeChild(voipNode, 'enc')
@@ -1601,30 +1631,50 @@ export class SignalingBridge {
 			return voipNode
 		}
 
-		const type = enc.attrs.type
-		if (type !== 'pkmsg' && type !== 'msg') {
+		const declaredType = enc.attrs.type
+		// Sin tipo Signal conocido solo se acepta tal cual si ya parece
+		// la callKey cruda (32 bytes); si viene cifrado con otro tipo,
+		// hay que intentar descifrar igual o el motor lo descarta.
+		const types =
+			declaredType === 'pkmsg' || declaredType === 'msg'
+				? [declaredType]
+				: enc.content.length > 32
+					? ['msg', 'pkmsg']
+					: []
+		if (!types.length) {
 			return voipNode
 		}
 
-		const candidates = [...new Set([peerJid, this._toCallDeviceJid(peerJid)])].filter(Boolean)
+		const peerList = Array.isArray(peerJids) ? peerJids : [peerJids]
+		const candidates = [
+			...new Set(
+				peerList.flatMap(jid => {
+					const clean = String(jid ?? '').trim()
+					return clean ? [clean, this._toCallDeviceJid(clean), this._toBareJid(clean)] : []
+				})
+			)
+		].filter(Boolean)
 		let lastErr: unknown
 		for (const jid of candidates) {
-			try {
-				const decrypted: Uint8Array = await this._sock.signalRepository.decryptMessage({
-					jid,
-					type,
-					ciphertext: enc.content
-				})
-				const parsed: any = proto.Message.decode(unpadRandomMax16(decrypted))
-				const callKey = parsed.call?.callKey as Uint8Array | undefined
-				if (!callKey || callKey.length === 0) {
-					throw new Error('decrypted signaling has no call.callKey')
-				}
+			for (const type of types) {
+				try {
+					const decrypted: Uint8Array = await this._sock.signalRepository.decryptMessage({
+						jid,
+						type,
+						ciphertext: enc.content
+					})
+					const parsed: any = proto.Message.decode(unpadRandomMax16(decrypted))
+					const callKey = parsed.call?.callKey as Uint8Array | undefined
+					if (!callKey || callKey.length === 0) {
+						throw new Error('decrypted signaling has no call.callKey')
+					}
 
-				enc.content = callKey
-				return voipNode
-			} catch (err) {
-				lastErr = err
+					enc.content = callKey
+					this._log('[RTC ENC DECRYPTED]', { type, candidateServer: jidServerOf(jid), keyLength: callKey.length })
+					return voipNode
+				} catch (err) {
+					lastErr = err
+				}
 			}
 		}
 
