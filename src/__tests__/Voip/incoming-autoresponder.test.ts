@@ -1,6 +1,11 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
-import { normalizePeerPlatform, normalizeVoipIncomingDecision, parseVoipIncomingOffer, VoipClient } from '../../Voip/index'
+import {
+	normalizePeerPlatform,
+	normalizeVoipIncomingDecision,
+	parseVoipIncomingOffer,
+	VoipClient
+} from '../../Voip/index'
 
 describe('parseVoipIncomingOffer', () => {
 	it('extracts callId, peer and video flag from an offer node', () => {
