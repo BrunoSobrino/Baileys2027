@@ -28,7 +28,7 @@ import { jidDecode } from '../WABinary/jid-utils.js'
 import { AudioFeeder } from './audio-feeder.js'
 import { RelayRtcTransport } from './relay-transport.js'
 import type { VoipOfferAck } from './signaling.js'
-import { sanitizeVoipPeerDeviceList, SignalingBridge } from './signaling.js'
+import { sanitizeVoipPeerDeviceList, SignalingBridge, VOIP_INCOMING_OFFER_VARIANTS } from './signaling.js'
 import type { CallStateValue } from './types.js'
 import { CallState } from './types.js'
 import { VIDEO_FORMAT_I420, VideoFeeder } from './video-feeder.js'
@@ -41,8 +41,13 @@ export { VideoFeeder, VIDEO_FORMAT_I420 } from './video-feeder.js'
 export { AudioFeeder } from './audio-feeder.js'
 // Extra frente al `index.js` de Elaina (que no los re-exporta): las piezas
 // internas del bloque, útiles para pruebas e integración.
-export { buildVoipIncomingStanza, SignalingBridge } from './signaling.js'
-export type { VoipOfferAck } from './signaling.js'
+export {
+	buildVoipIncomingStanza,
+	buildVoipIncomingVariant,
+	SignalingBridge,
+	VOIP_INCOMING_OFFER_VARIANTS
+} from './signaling.js'
+export type { VoipIncomingOfferVariant, VoipOfferAck } from './signaling.js'
 export { WasmEngine, normalizePeerPlatform } from './wasm-engine.js'
 export { RelayRtcTransport } from './relay-transport.js'
 export type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
@@ -2015,6 +2020,7 @@ export class VoipClient {
 		if (decision.action === 'ignore' || this._activeCall) {
 			this._pendingIncoming.delete(incoming.callId)
 			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			signaling.clearIncomingOfferContext?.(incoming.callId)
 			try {
 				// Limpieza local sin terminate: sigue timbrando en
 				// los demás dispositivos del usuario.
@@ -2030,6 +2036,7 @@ export class VoipClient {
 		if (decision.action === 'reject') {
 			this._pendingIncoming.delete(incoming.callId)
 			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			signaling.clearIncomingOfferContext?.(incoming.callId)
 			try {
 				engine.endCall(0, true)
 			} catch (err: any) {
@@ -2051,8 +2058,36 @@ export class VoipClient {
 		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
 		call._setDuration(opts.durationMs ?? 0)
 
-		const ready = await this._waitIncomingReady(call, this._config.incomingReadyTimeoutMs ?? 5000)
-		this._log('[RTC INCOMING READY]', { ready, state: call.state })
+		// El motor descarta en silencio la forma de stanza/peer que no
+		// le gusta (sin ReceivedCall ni error). Mientras timbra se
+		// reingiere el mismo offer con variantes hasta que una entre;
+		// el presupuesto total se reparte entre variantes.
+		const readyBudgetMs = this._config.incomingReadyTimeoutMs ?? 9000
+		const perVariantMs = Math.max(50, Math.floor(readyBudgetMs / VOIP_INCOMING_OFFER_VARIANTS.length))
+		let ready = await this._waitIncomingReady(call, perVariantMs)
+		let readyVariant = 1
+		for (const variant of VOIP_INCOMING_OFFER_VARIANTS.slice(1)) {
+			if (ready || session.ended || call._ended || this._pendingIncoming.get(incoming.callId) !== session) {
+				break
+			}
+
+			if (typeof signaling.reingestIncomingOffer !== 'function') {
+				break
+			}
+
+			const sent = await signaling.reingestIncomingOffer(incoming.callId, engine, variant)
+			this._log('[RTC INCOMING VARIANT]', { variant, sent, state: call.state })
+			if (!sent) {
+				break
+			}
+
+			ready = await this._waitIncomingReady(call, perVariantMs)
+			if (ready) {
+				readyVariant = variant
+			}
+		}
+
+		this._log('[RTC INCOMING READY]', { ready, state: call.state, variant: ready ? readyVariant : null })
 		if (this._pendingIncoming.get(incoming.callId) !== session || session.ended || call._ended) {
 			this._pendingIncoming.delete(incoming.callId)
 			return
@@ -2064,6 +2099,7 @@ export class VoipClient {
 			// que el siguiente offer pueda entrar.
 			this._pendingIncoming.delete(incoming.callId)
 			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			signaling.clearIncomingOfferContext?.(incoming.callId)
 			try {
 				engine.endCall(0, false)
 			} catch (err: any) {
