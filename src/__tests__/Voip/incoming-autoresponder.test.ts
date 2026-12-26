@@ -1,6 +1,11 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
-import { normalizeVoipIncomingDecision, parseVoipIncomingOffer, VoipClient } from '../../Voip/index'
+import {
+	normalizePeerPlatform,
+	normalizeVoipIncomingDecision,
+	parseVoipIncomingOffer,
+	VoipClient
+} from '../../Voip/index'
 
 describe('parseVoipIncomingOffer', () => {
 	it('extracts callId, peer and video flag from an offer node', () => {
@@ -83,7 +88,7 @@ const receiptNode = (callId = 'CALL1') => ({
 	content: [{ tag: 'offer', attrs: { 'call-id': callId } }]
 })
 
-const makeClient = (handler: any) => {
+const makeClient = (handler: any, extra: any = {}) => {
 	const ws = new EventEmitter()
 	const order: string[] = []
 	const engine = {
@@ -98,7 +103,7 @@ const makeClient = (handler: any) => {
 		processIncomingReceipt: jest.fn(() => order.push('receipt')),
 		waitForTerminateAck: jest.fn(async () => null)
 	}
-	const client: any = new VoipClient({ socket: { ws }, onIncomingCall: handler })
+	const client: any = new VoipClient({ socket: { ws }, onIncomingCall: handler, ...extra })
 	client._engine = engine
 	client._signaling = signaling
 	client._bindSocketHandlers()
@@ -155,5 +160,31 @@ describe('incoming session ordering', () => {
 		ws.emit('CB:call', offerNode())
 		await tick()
 		expect(order).toEqual(['offer'])
+	})
+})
+
+describe('normalizePeerPlatform', () => {
+	it('keeps the stanza platform text and never yields NaN', () => {
+		expect(normalizePeerPlatform('android')).toBe('android')
+		expect(normalizePeerPlatform('iphone')).toBe('iphone')
+		expect(normalizePeerPlatform(Number('android'))).toBe('0')
+		expect(normalizePeerPlatform('')).toBe('0')
+		expect(normalizePeerPlatform(undefined)).toBe('0')
+	})
+})
+
+describe('incoming not ready cleanup', () => {
+	it('does not accept or announce when the engine never reaches ReceivedCall', async () => {
+		const onAccepted = jest.fn()
+		const { client, ws, engine } = makeClient(async () => ({ action: 'accept', onAccepted }), {
+			incomingReadyTimeoutMs: 30
+		})
+		ws.emit('CB:call', offerNode())
+		await new Promise(r => setTimeout(r, 80))
+		expect(engine.acceptCall).not.toHaveBeenCalled()
+		expect(onAccepted).not.toHaveBeenCalled()
+		expect(engine.endCall).toHaveBeenCalledWith(0, false)
+		expect(client.activeCall).toBeNull()
+		expect(client.pendingIncomingCall).toBeNull()
 	})
 })

@@ -43,7 +43,7 @@ export { AudioFeeder } from './audio-feeder.js'
 // internas del bloque, útiles para pruebas e integración.
 export { SignalingBridge } from './signaling.js'
 export type { VoipOfferAck } from './signaling.js'
-export { WasmEngine } from './wasm-engine.js'
+export { WasmEngine, normalizePeerPlatform } from './wasm-engine.js'
 export { RelayRtcTransport } from './relay-transport.js'
 export type { CaptureConfig, VideoCaptureConfig } from './wasm-engine.js'
 export type { RelayListUpdate, RelayStats, RelayTransportConfig, RelayTransportMode } from './relay-transport.js'
@@ -232,6 +232,8 @@ export interface VoipClientOptions {
 	/** Interno: el router del pool despacha los nodos, no este cliente. */
 	pooled?: boolean
 	pthreadPoolSize?: number
+	/** Ms esperando ReceivedCall antes de dar el offer por no ingerido. Defecto 5000. */
+	incomingReadyTimeoutMs?: number
 }
 
 /** Opciones de una llamada (individual o de grupo). */
@@ -1972,7 +1974,13 @@ export class VoipClient {
 				}
 			})
 		])
-		const [decision] = await Promise.all([decisionPromise, ingest.catch(() => undefined)])
+		const [decision] = await Promise.all([
+			decisionPromise,
+			ingest.catch((err: any) => {
+				this._log('[RTC INCOMING INGEST ERROR]', err?.message || err)
+				return undefined
+			})
+		])
 		if (decisionTimer) {
 			clearTimeout(decisionTimer)
 		}
@@ -2035,10 +2043,26 @@ export class VoipClient {
 		call._videoPlaylist = Array.isArray(opts.videoPlaylist) ? opts.videoPlaylist.filter(Boolean) : []
 		call._setDuration(opts.durationMs ?? 0)
 
-		const ready = await this._waitIncomingReady(call)
+		const ready = await this._waitIncomingReady(call, this._config.incomingReadyTimeoutMs ?? 5000)
 		this._log('[RTC INCOMING READY]', { ready, state: call.state })
 		if (this._pendingIncoming.get(incoming.callId) !== session || session.ended || call._ended) {
 			this._pendingIncoming.delete(incoming.callId)
+			return
+		}
+
+		if (!ready) {
+			// El motor nunca creó la llamada (sin ReceivedCall): no
+			// aceptar ni anunciar "contestada" y liberar el slot para
+			// que el siguiente offer pueda entrar.
+			this._pendingIncoming.delete(incoming.callId)
+			this._droppedIncomingCalls.set(incoming.callId, Date.now())
+			try {
+				engine.endCall(0, false)
+			} catch (err: any) {
+				this._log('[RTC INCOMING NOT READY CLEANUP ERROR]', err?.message || err)
+			}
+
+			call._forceEnd('incoming_not_ready')
 			return
 		}
 

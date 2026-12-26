@@ -238,6 +238,12 @@ export interface JoinOngoingCallOptions {
 	isDeviceSwitch?: boolean
 }
 
+/** La plataforma del peer viaja como texto ("android"); nunca NaN. */
+export const normalizePeerPlatform = (platform?: string | number): string => {
+	const value = String(platform ?? '').trim()
+	return !value || value === 'NaN' ? '0' : value
+}
+
 export interface SignalingOfferMessage {
 	payload: string
 	peerPlatform?: string | number
@@ -861,7 +867,7 @@ export class WasmEngine {
 		try {
 			this.#instance.handleIncomingSignalingOffer(
 				msg.payload,
-				String(msg.peerPlatform ?? 0),
+				normalizePeerPlatform(msg.peerPlatform),
 				String(msg.peerAppVersion ?? '0'),
 				String(msg.epochId ?? '0'),
 				String(msg.timestamp ?? '0'),
@@ -881,7 +887,7 @@ export class WasmEngine {
 		try {
 			this.#instance.handleIncomingSignalingMessage(
 				msg.payload,
-				String(msg.peerPlatform ?? '0'),
+				normalizePeerPlatform(msg.peerPlatform),
 				String(msg.peerAppVersion ?? '0'),
 				String(msg.epochId ?? '0'),
 				String(msg.timestamp ?? '0'),
