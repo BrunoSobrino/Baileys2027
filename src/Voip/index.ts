@@ -2116,7 +2116,7 @@ export class VoipClient {
 		} else if (eventType === 156 && parsed) {
 			this._relay?.updateRelayList(parsed)
 		} else if (eventType === 10 || eventType === 11 || eventType === 38) {
-			if (call?._ending && !call._ended) {
+			if (call && call._ending && !call._ended) {
 				// Eco local de nuestro endCall, no fin remoto: no
 				// cerrar relays ni emitir ended hasta que el
 				// terminate salga y llegue su ack (o gracia/timeout).
@@ -2345,6 +2345,7 @@ export class VoipSessionManager {
 	constructor(socket: SocketClient, config: VoipSessionManagerOptions = {}) {
 		this._sock = socket
 		this._log = typeof config.logger === 'function' ? config.logger : () => {}
+
 		const max = Math.max(1, Math.min(4, Math.round(config.maxConcurrentCalls ?? 2) || 2))
 		this.clients = Array.from(
 			{ length: max },

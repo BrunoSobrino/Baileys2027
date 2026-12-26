@@ -57,6 +57,7 @@ describe('VoipSessionManager dispatch', () => {
 			call.callId = Math.random().toString(36).slice(2)
 			return call
 		}
+
 		for (const client of manager.clients) {
 			client.call = jest.fn(async () => fakeCall())
 		}
