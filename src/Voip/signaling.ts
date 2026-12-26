@@ -1466,13 +1466,23 @@ export class SignalingBridge {
 			String(node.attrs.from ?? '') ||
 			String(voipChild.attrs['call-creator'] ?? '')
 		const callbackPeerJid = String(node.attrs.from ?? '') || senderDeviceJid
-		const platform = voipChild.attrs.platform ?? node.attrs.platform ?? ''
+		// El motor espera la plataforma como texto tal cual viene en la
+		// stanza (p. ej. "android"); convertirla con Number() daba NaN
+		// y el offer se descartaba en silencio sin ReceivedCall.
+		const platform = String(voipChild.attrs.platform ?? node.attrs.platform ?? '').trim()
 		const appVersion = voipChild.attrs.version ?? node.attrs.version ?? ''
 		const epochId = voipChild.attrs.e ?? node.attrs.e ?? '0'
 		const timestamp = voipChild.attrs.t ?? node.attrs.t ?? '0'
 		const offline = !!(voipChild.attrs.offline ?? node.attrs.offline)
 		if (voipChild.tag === 'transport' || voipChild.tag === 'offer') {
-			this._log(`[RTC ${String(voipChild.tag).toUpperCase()} IN]`, summarizeVoipSignalingNode(voipChild))
+			this._log(`[RTC ${String(voipChild.tag).toUpperCase()} IN]`, {
+				...summarizeVoipSignalingNode(voipChild),
+				parentAttrKeys: Object.keys(node.attrs ?? {}),
+				platform: platform.replace(/[^a-z0-9._-]/gi, '').slice(0, 24) || null,
+				hasVersion: !!appVersion,
+				hasEpoch: epochId !== '0',
+				hasTimestamp: timestamp !== '0'
+			})
 		}
 
 		let usableNode = voipChild
@@ -1509,7 +1519,7 @@ export class SignalingBridge {
 			case 'offer':
 				voip.handleSignalingOffer({
 					payload: b64,
-					peerPlatform: Number(platform || 0),
+					peerPlatform: platform || '0',
 					peerAppVersion: appVersion,
 					epochId,
 					timestamp,
