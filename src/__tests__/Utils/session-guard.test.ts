@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { initAuthCreds } from '../../Utils/auth-utils'
@@ -8,8 +8,8 @@ import {
 	isCredsRegistered,
 	isCredsUsable,
 	isSenderKeyDesyncError,
-	validateAuthData,
-	type SessionGuardEvent
+	type SessionGuardEvent,
+	validateAuthData
 } from '../../Utils/session-guard'
 import { useSingleFileAuthState } from '../../Utils/use-single-file-auth-state'
 
