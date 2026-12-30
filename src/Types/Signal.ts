@@ -77,6 +77,12 @@ export type SignalRepository = {
 	migrateSession(fromJid: string, toJid: string): Promise<{ migrated: number; skipped: number; total: number }>
 	validateSession(jid: string): Promise<{ exists: boolean; reason?: string }>
 	deleteSession(jids: string[]): Promise<void>
+	/**
+	 * Borra solo la sender-key exacta de un autor en un grupo
+	 * (SessionGuard: heal tras fallos repetidos de descifrado skmsg).
+	 * Opcional para no romper repositorios personalizados.
+	 */
+	deleteSenderKey?(opts: { group: string; authorJid: string }): Promise<void>
 }
 
 // Optimized repository with pre-loaded LID mapping store

@@ -18,6 +18,7 @@ import {
 } from '../WABinary'
 import { unpadRandomMax16 } from './generics'
 import type { ILogger } from './logger'
+import { DecryptFailureGuard, isSenderKeyDesyncError } from './session-guard'
 
 export const getDecryptionJid = async (sender: string, repository: SignalRepositoryWithLIDStore): Promise<string> => {
 	if (isLidUser(sender) || isHostedLidUser(sender)) {
@@ -50,6 +51,32 @@ const storeMappingFromEnvelope = async (
 }
 
 export const NO_MESSAGE_FOUND_ERROR_TEXT = 'Message absent from node'
+
+// SessionGuard: fallos skmsg repetidos del mismo autor/grupo indican
+// sender-key desincronizada. Tras el umbral se borra solo esa sender-key
+// exacta; el siguiente mensaje pedirá retry y el autor reenviará con
+// SKDM fresco. Un solo fallo no resetea nada.
+const senderKeyGuard = new DecryptFailureGuard()
+
+const healSenderKeyIfNeeded = async (
+	repository: SignalRepositoryWithLIDStore,
+	group: string,
+	author: string,
+	error: unknown,
+	logger: ILogger
+) => {
+	if (!isSenderKeyDesyncError(error) || !senderKeyGuard.recordFailure(`${group}::${author}`)) {
+		return
+	}
+
+	try {
+		await repository.deleteSenderKey?.({ group, authorJid: author })
+		logger.warn('session guard: sender-key reset after repeated group decrypt failures')
+	} catch (healError) {
+		logger.warn({ err: healError }, 'session guard: sender-key reset failed')
+	}
+}
+
 export const MISSING_KEYS_ERROR_TEXT = 'Key used already or never filled'
 export const ACCOUNT_RESTRICTED_TEXT = 'Your account has been restricted'
 
@@ -95,13 +122,7 @@ export const SERVER_ERROR_CODES = {
 } as const
 
 type MessageType =
-	| 'chat'
-	| 'peer_broadcast'
-	| 'other_broadcast'
-	| 'group'
-	| 'direct_peer_status'
-	| 'other_status'
-	| 'newsletter'
+	'chat' | 'peer_broadcast' | 'other_broadcast' | 'group' | 'direct_peer_status' | 'other_status' | 'newsletter'
 
 export const extractAddressingContext = (stanza: BinaryNode) => {
 	let senderAlt: string | undefined
@@ -369,6 +390,10 @@ export const decryptMessageNode = (
 							fullMessage.message = msg
 						}
 					} catch (err: any) {
+						if (tag === 'enc' && attrs.type === 'skmsg') {
+							await healSenderKeyIfNeeded(repository, sender, author, err, logger)
+						}
+
 						const errorContext = {
 							key: fullMessage.key,
 							err,

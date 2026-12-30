@@ -257,6 +257,15 @@ export function makeLibSignalRepository(
 			}, `delete-${jids.length}-sessions`)
 		},
 
+		async deleteSenderKey({ group, authorJid }: { group: string; authorJid: string }) {
+			// Dirección exacta grupo+autor: jamás por prefijo, para no
+			// borrar sender-keys de otros autores o grupos.
+			const senderNameStr = jidToSignalSenderKeyName(group, authorJid).toString()
+			return parsedKeys.transaction(async () => {
+				await auth.keys.set({ 'sender-key': { [senderNameStr]: null } })
+			}, group)
+		},
+
 		close() {
 			migratedSessionCache.clear()
 			lidMapping.close()
