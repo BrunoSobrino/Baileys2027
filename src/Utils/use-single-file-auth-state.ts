@@ -14,18 +14,24 @@
 
 import { Mutex } from 'async-mutex'
 import { randomBytes } from 'crypto'
-import { chmod, readFile, rename, stat, unlink, writeFile } from 'fs/promises'
+import { chmod, copyFile, open, readFile, rename, stat, unlink, writeFile } from 'fs/promises'
 import { LRUCache } from 'lru-cache'
 import { proto } from '../../WAProto/index.js'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import type { AuthenticationState } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON } from './generics'
+import { isCredsRegistered, isCredsUsable, type SessionGuardOptions, validateAuthData } from './session-guard'
 
 const FLUSH_TIMEOUT_MS = 3000
+// El respaldo .bak se rota como mucho una vez por minuto en persistencias
+// normales (el flush ya va diferido 3 s y el archivo puede pesar MBs);
+// al cargar siempre se deja un .bak del estado bueno de arranque.
+const BACKUP_MIN_INTERVAL_MS = 60 * 1000
 
 export const useSingleFileAuthState = async (
-	fileName: string
+	fileName: string,
+	options: SessionGuardOptions = {}
 ): Promise<{
 	state: AuthenticationState
 	saveCreds: () => Promise<void>
@@ -47,6 +53,28 @@ export const useSingleFileAuthState = async (
 	let flushPromise: Promise<void> | null = null
 	let flushError: unknown = null
 	let dirty = false
+	// SessionGuard: si en disco hay una sesión registrada, jamás se
+	// sobrescribe con creds ausentes/inutilizables/sin registrar.
+	let registeredOnDisk = false
+	let lastBackupAt = 0
+	const backupFile = `${fileName}.bak`
+	const emit = (event: Parameters<NonNullable<SessionGuardOptions['onEvent']>>[0]) => {
+		try {
+			options.onEvent?.(event)
+		} catch {}
+	}
+
+	const readAuthFile = async (path: string) => {
+		const parsed = JSON.parse(await readFile(path, 'utf-8'), BufferJSON.reviver)
+		return validateAuthData(parsed)
+	}
+
+	const quarantineFile = async (path: string) => {
+		const target = `${path}.corrupt-${Date.now()}`
+		await rename(path, target).catch(() => {})
+		await chmod(target, 0o600).catch(() => {})
+		emit({ type: 'quarantined-corrupt-file' })
+	}
 
 	const loadKey = async () => {
 		return await mutex.runExclusive(async () => {
@@ -54,26 +82,61 @@ export const useSingleFileAuthState = async (
 				return
 			}
 
+			let loaded: ReturnType<typeof validateAuthData> | null = null
 			try {
-				const data = JSON.parse(await readFile(fileName, 'utf-8'), BufferJSON.reviver)
-				fileData = data || {}
-				for (const [keyName, value] of Object.entries(fileData)) {
-					cache.set(keyName, value)
-				}
+				loaded = await readAuthFile(fileName)
 			} catch (error: any) {
 				if (error?.code !== 'ENOENT') {
-					// `cause` es ES2022 y el lib del repo es ES2020: se asigna por cast.
-					const wrapped = new Error(`failed to read auth file ${fileName}: ${error.message}`) as Error & {
-						cause: unknown
+					// Archivo principal corrupto: cuarentena y recuperación
+					// desde el respaldo .bak si existe y es válido. Sin
+					// respaldo utilizable se arranca vacío (pedirá QR) en
+					// vez de entrar en bucle de crash con un archivo ilegible.
+					await quarantineFile(fileName)
+					loaded = await readAuthFile(backupFile).catch(() => null)
+					if (loaded && isCredsUsable(loaded.data['creds'])) {
+						emit({ type: 'recovered-from-backup' })
+						dirty = true
+					} else {
+						loaded = null
 					}
-					wrapped.cause = error
-					throw wrapped
+				}
+			}
+
+			if (loaded) {
+				fileData = loaded.data
+				if (loaded.quarantined.length) {
+					emit({ type: 'quarantined-entries', count: loaded.quarantined.length })
+					dirty = true
 				}
 
+				// Creds corruptas pero resto válido: rescatar solo las creds
+				// del respaldo, sin perder las claves Signal actuales.
+				if (loaded.credsQuarantined) {
+					const backup = await readAuthFile(backupFile).catch(() => null)
+					if (backup && isCredsUsable(backup.data['creds'])) {
+						fileData['creds'] = backup.data['creds']
+						emit({ type: 'creds-recovered-from-backup' })
+					}
+				}
+			} else {
 				fileData = {}
 			}
 
+			for (const [keyName, value] of Object.entries(fileData)) {
+				cache.set(keyName, value)
+			}
+
+			registeredOnDisk = isCredsRegistered(fileData['creds'])
 			isLoaded = true
+
+			// Respaldo de arranque: .bak con el estado bueno que acabamos
+			// de validar, antes de que cualquier escritura lo toque.
+			if (options.backup !== false && registeredOnDisk) {
+				await copyFile(fileName, backupFile)
+					.then(() => chmod(backupFile, 0o600))
+					.catch(() => {})
+				lastBackupAt = Date.now()
+			}
 		})
 	}
 
@@ -83,12 +146,47 @@ export const useSingleFileAuthState = async (
 				return
 			}
 
-			const tempFile = `${fileName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+			// Anti-clobber: una sesión registrada en disco no se
+			// sobrescribe con creds ausentes, corruptas o sin registrar
+			// (p. ej. un initAuthCreds accidental). Para re-vincular hay
+			// que borrar el archivo, como siempre.
+			if (registeredOnDisk && !isCredsRegistered(fileData['creds'])) {
+				emit({ type: 'persist-refused-clobber' })
+				throw new Error(
+					`refusing to overwrite registered session in ${fileName} with unregistered credentials; delete the file to re-pair`
+				)
+			}
+
 			const serialized = JSON.stringify(fileData, BufferJSON.replacer)
+			// Validación previa: lo que se va a escribir debe poder
+			// releerse y conservar unas creds utilizables si las había.
+			const reparsed = validateAuthData(JSON.parse(serialized, BufferJSON.reviver))
+			if (fileData['creds'] && !isCredsUsable(reparsed.data['creds'])) {
+				throw new Error(`refusing to persist auth file ${fileName}: credentials failed validation`)
+			}
+
+			const tempFile = `${fileName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
 			dirty = false
 			try {
-				await writeFile(tempFile, serialized, { mode: 0o600 })
+				const handle = await open(tempFile, 'w', 0o600)
+				try {
+					await handle.writeFile(serialized)
+					await handle.sync()
+				} finally {
+					await handle.close()
+				}
+
+				// Rotación del respaldo con la versión buena anterior,
+				// como mucho una vez por minuto.
+				if (options.backup !== false && registeredOnDisk && Date.now() - lastBackupAt >= BACKUP_MIN_INTERVAL_MS) {
+					await copyFile(fileName, backupFile)
+						.then(() => chmod(backupFile, 0o600))
+						.catch(() => {})
+					lastBackupAt = Date.now()
+				}
+
 				await rename(tempFile, fileName)
+				registeredOnDisk = isCredsRegistered(fileData['creds'])
 			} catch (error) {
 				dirty = true
 				await unlink(tempFile).catch(() => {})
